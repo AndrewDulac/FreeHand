@@ -7,7 +7,8 @@ state is plain files under <session>/shells/<name>/ that the model can read or e
 
     cwd        the directory the next command starts in
     env.sh     what the shell's commands changed: `declare -p` of each variable they set or changed, `unset` of each
-               one they removed, then `declare -f` and `alias -p`; sourced before the next command
+               one they removed, `export -n` of each one they stopped exporting, then `declare -f` and `alias -p`;
+               sourced before the next command
     history    every command run in the shell, one after another
     jobs/      logs of commands started in the background (<n>.log)
 
@@ -49,6 +50,7 @@ __fh_bx=" $(compgen -e | tr '\n' ' ') "
 _SAVE = r"""__fh_save() {
   unset -f __fh_save
   __fh_names=()
+  __fh_unexport=""
   __fh_now=" "
   __fh_nx=" $(compgen -e | tr '\n' ' ') "
   while IFS= read -r __fh_n; do
@@ -60,7 +62,11 @@ _SAVE = r"""__fh_save() {
         __fh_was=no; __fh_is=no
         case $__fh_bx in *" $__fh_n "*) __fh_was=yes ;; esac
         case $__fh_nx in *" $__fh_n "*) __fh_is=yes ;; esac
-        if eval "[ \"\${$__fh_n[*]-}\" = \"\${__fh_b_$__fh_n-}\" ]" && [ $__fh_was = $__fh_is ]; then continue; fi
+        if eval "[ \"\${$__fh_n[*]-}\" = \"\${__fh_b_$__fh_n-}\" ]"; then
+          # Same value: only an export taken away is news, and it is kept without the (inherited) value.
+          if [ $__fh_was = yes ] && [ $__fh_is = no ]; then __fh_unexport="$__fh_unexport $__fh_n"; fi
+          continue
+        fi
         ;;
     esac
     __fh_names+=("$__fh_n")
@@ -68,6 +74,7 @@ _SAVE = r"""__fh_save() {
   {
     if [ ${#__fh_names[@]} -gt 0 ]; then declare -p "${__fh_names[@]}" 2>/dev/null; fi
     IFS=' '                            # the command's IFS is saved above; the shell exits after this
+    for __fh_n in $__fh_unexport; do echo "export -n $__fh_n"; done
     for __fh_n in $__fh_base; do
       case " $__fh_skip " in *" $__fh_n "*) continue ;; esac
       case $__fh_n in __fh_*) continue ;; esac
