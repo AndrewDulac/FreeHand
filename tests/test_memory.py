@@ -98,22 +98,44 @@ def test_no_notes_yet_means_no_block(tmp_path):
     assert srv.requests[0]["input"][0]["content"][0]["text"] == "Create hello.txt containing hello.\n"
 
 
-def test_an_interactive_session_gets_its_notes_with_the_first_message_only(tmp_path):
+def test_an_interactive_conversation_gets_its_notes_with_its_first_message_and_after_a_rewind(tmp_path, monkeypatch):
+    from freehand import session
+    from test_server import Client
     notes = tmp_path / "notes.md"
     notes.write_text("remember this")
-    srv = FakeResponses([[say("one")], [say("two")]])
+    client = Client(tmp_path / "project")
     try:
-        h = make_session(tmp_path, srv.url, memory="notes", memory_path=str(notes))
-        agent = load_runtime(h).Agent(h)
-        agent.start()
-        agent.notes.append("[harness] a note queued before the first message")   # e.g. after a /model pick
-        agent.submit("first")
-        agent.submit("second")
+        session.set_trust(client.hub.cwd, True)
+        sid = client.request("/api/sessions", {})[1]["id"]
+        c = client.hub.controller(sid)
+        cfg = json.loads((c.dir / "config.json").read_text())
+        cfg.update(memory="notes", memory_path=str(notes))
+        (c.dir / "config.json").write_text(json.dumps(cfg))
+        c.agent.cfg.update(memory="notes", memory_path=str(notes))
+        monkeypatch.setattr(session, "credentials_problem", lambda _cfg: None)
+        sent = []
+
+        def submit(text, images, clear_cancel, on_cancel):
+            sent.append(text)
+            c.agent.items.append(c.agent.provider.user([{"type": "input_text", "text": text}]))
+            c.agent.journal("user", text=text)
+            c.agent.save_transcript()
+            return "replied", "ok"
+        monkeypatch.setattr(c.agent, "submit", submit)
+        c.agent.notes.append("[harness] a note queued before the first message")   # e.g. after a /model pick
+        for text in ("first", "second"):
+            c.send(text)
+            c.worker.join(5)
+        status, data = client.request(f"/api/sessions/{sid}/rewind", {"n": 0, "what": "conversation"})
+        assert status == 200, data
+        c.send("again")
+        c.worker.join(5)
     finally:
-        srv.close()
-    users = [i["content"][0]["text"] for i in transcript(h) if i.get("role") == "user"]
-    assert users[0] == f'<notes path="{notes}">\nremember this\n</notes>\n\nfirst'
-    assert users[-1] == "second"
+        client.close()
+    block = f'<notes path="{notes}">\nremember this\n</notes>\n\n'
+    assert sent[0].startswith(block + "<context>") and sent[0].endswith("first")
+    assert sent[1] == "second"
+    assert sent[2].startswith(block + "<context>") and sent[2].endswith("again")
 
 
 def test_an_unknown_memory_kind_is_refused_and_an_unwritable_log_does_not_stop_the_agent(tmp_path):

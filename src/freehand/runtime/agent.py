@@ -1704,12 +1704,9 @@ class Agent:
             return 1 if status in ("error", "stopped_usage_limit") else 0
 
     def notes_block(self) -> str:
-        """With memory: notes, the notes for the first message the person (or task.md) sends in this session, once:
-        not judged by an empty transcript, since a harness note or a shared `!command` can come before it."""
-        if self.cfg.get("memory") != "notes" or self.meta.get("notes_given"):
-            return ""
-        self.meta["notes_given"] = True
-        return _memory.notes_block(self.cfg.get("memory_path"))
+        """With memory: notes, the notes that open a conversation's first message: the task of a headless run here,
+        and in the interfaces the message that also gets the context block (again after a rewind to the start)."""
+        return _memory.notes_block(self.cfg.get("memory_path")) if self.cfg.get("memory") == "notes" else ""
 
     def add_user_context(self, text: str) -> None:
         """Interactive, between turns: something the person shares without asking for a turn (e.g. `!command`).
@@ -1735,7 +1732,6 @@ class Agent:
                 self._check_cancel()
                 self.load_transcript_if_edited(when="between turns")    # e.g. edited by the person with /context
                 self.flush_notes()
-                text = self.notes_block() + text
                 self.items.append(self.provider.user([{"type": "input_text", "text": text}, *(images or [])]))
                 self.journal("user", text=text, images=len(images or []))
                 self.meta["status"] = "running"
