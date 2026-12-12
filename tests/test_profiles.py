@@ -61,6 +61,15 @@ def test_profile_on_the_command_line_and_flags_over_it(monkeypatch, capsys):
     assert rc == 2 and not seen and "No profile 'nope'" in capsys.readouterr().err
 
 
+def test_a_profile_can_give_what_openai_chat_needs(monkeypatch, capsys):
+    write_settings(profiles={"router": {"model": "m", "provider": "openai-chat", "api_base": "http://localhost:9/v1"},
+                             "bare": {"model": "m"}})
+    rc, seen = run_main(monkeypatch, ["--profile", "router", "-p", "do it"])
+    assert rc == 0 and seen["overrides"]["provider"] == "openai-chat"
+    rc, seen = run_main(monkeypatch, ["--profile", "bare", "--provider", "openai-chat", "-p", "do it"])
+    assert rc == 2 and not seen and "needs --api-base and --model" in capsys.readouterr().err
+
+
 def test_a_session_started_from_a_sessions_command_records_its_parent(tmp_path, monkeypatch):
     parent = session.create(tmp_path, interactive=False)
     assert "parent" not in json.loads((parent / "session.json").read_text())
@@ -83,6 +92,10 @@ def test_a_resumed_session_keeps_its_model(tmp_path, monkeypatch, capsys):
     rc = cli.run_print("next", tmp_path, {"model": "other", "reasoning_effort": "low"}, resume=d.name)
     assert rc == 0 and seen["overrides"] == {}
     assert "Ignored for a resumed session, which keeps its model: --model, --effort." in capsys.readouterr().err
+    write_settings(profiles=PROFILES)
+    rc = cli.main(["--resume", d.name, "--profile", "deep", "-p", "next"])
+    assert rc == 0 and seen["overrides"] == {}
+    assert "Ignored for a resumed session, which keeps its model: --profile." in capsys.readouterr().err
 
 
 def test_the_browser_refuses_another_model_once_the_session_has_begun(tmp_path):

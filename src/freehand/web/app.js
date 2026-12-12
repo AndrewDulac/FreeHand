@@ -4200,7 +4200,7 @@ const runShell = async (text) => {
 // What typing "/" offers. Each does its thing here, in the page; nothing of it goes to the model.
 const COMMANDS = [
   ["/new", "start a new session in this folder", () => clearSession()],
-  ["/model", "switch the model", () => pickModelAndEffort()],
+  ["/model", "pick this session's model, before its first message", () => pickModelAndEffort()],
   ["/effort", "reasoning effort", () => pickEffort($("model"))],
   ["/diff", "what the files changed since your last message", () => showChanges()],
   ["/undo", "put the files back as they were before your last message", () => undo()],
