@@ -129,3 +129,26 @@ def test_a_background_job_logs_to_a_file_outlives_a_timeout_and_does_not_move_th
     assert wait_for(lambda: "[exit 0]" in log.read_text())
     assert log.read_text() == f"survived in {work}/d\n\n[exit 0]\n"
     assert (h / "shells" / "s" / "history").read_text().splitlines()[1].endswith(" &")
+
+
+def test_saved_aliases_work_in_the_next_command(tmp_path):
+    _, outs = run_calls(
+        tmp_path,
+        {"command": "alias hello='echo aliased'", "shell": "s"},
+        {"command": "hello", "shell": "s"},
+    )
+    assert outs[1].splitlines()[0] == "aliased"
+
+
+def test_the_inherited_environment_is_not_written_down_but_changes_to_it_are(tmp_path, monkeypatch):
+    monkeypatch.setenv("FH_TEST_SECRET", "s3cret-value")
+    monkeypatch.setenv("FH_TEST_GONE", "here")
+    h, outs = run_calls(
+        tmp_path,
+        {"command": "export PATH=\"/opt/fh-test:$PATH\"; unset FH_TEST_GONE; MINE=1", "shell": "s"},
+        {"command": "echo \"${PATH%%:*} ${FH_TEST_GONE:-unset} $MINE $FH_TEST_SECRET\"", "shell": "s"},
+    )
+    assert outs[1].splitlines()[0] == "/opt/fh-test unset 1 s3cret-value"
+    saved = (h / "shells" / "s" / "env.sh").read_text()
+    assert "s3cret-value" not in saved and "HOME=" not in saved
+    assert "unset FH_TEST_GONE" in saved and "declare -- MINE=\"1\"" in saved and "/opt/fh-test" in saved

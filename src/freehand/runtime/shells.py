@@ -6,12 +6,14 @@ saves them again. Timeouts therefore keep killing one process group as before, n
 state is plain files under <session>/shells/<name>/ that the model can read or edit:
 
     cwd        the directory the next command starts in
-    env.sh     `declare -p` of the variables, `declare -f` and `alias -p`, sourced before the next command
+    env.sh     what the shell's commands changed: `declare -p` of each variable they set or changed, `unset` of each
+               one they removed, then `declare -f` and `alias -p`; sourced before the next command
     history    every command run in the shell, one after another
     jobs/      logs of commands started in the background (<n>.log)
 
-Shell options (`set -e`, `shopt`) are not carried over, and a command killed at its timeout saves nothing.
-Standard library only, Python 3.9: this directory is copied into benchmark containers.
+The environment a command starts with is never saved (it holds API keys), so a named shell sees the same environment
+as a fresh command, plus its own changes. Shell options (`set -e`, `shopt`) are not carried over, and a command killed
+at its timeout saves nothing. Standard library only, Python 3.9: this directory is copied into benchmark containers.
 """
 from __future__ import annotations
 
@@ -24,24 +26,53 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 # Variables bash maintains itself, or that describe one process: restoring them would be wrong or fail.
 SKIP = ("BASH BASHOPTS BASHPID BASH_ALIASES BASH_ARGC BASH_ARGV BASH_ARGV0 BASH_CMDS BASH_COMMAND "
         "BASH_EXECUTION_STRING BASH_LINENO BASH_LOADABLES_PATH BASH_REMATCH BASH_SOURCE BASH_SUBSHELL BASH_VERSINFO "
-        "BASH_VERSION COLUMNS COMP_WORDBREAKS DIRSTACK EPOCHREALTIME EPOCHSECONDS EUID FUNCNAME GROUPS HISTCMD HOSTNAME HOSTTYPE LINENO "
-        "LINES MACHTYPE OLDPWD OPTARG OPTIND OSTYPE PIPESTATUS PPID PWD RANDOM SECONDS SHELLOPTS SHLVL SRANDOM UID _ "
-        "FREEHAND_SESSION").split()
+        "BASH_VERSION COLUMNS COMP_WORDBREAKS DIRSTACK EPOCHREALTIME EPOCHSECONDS EUID FUNCNAME GROUPS HISTCMD "
+        "HOSTNAME HOSTTYPE LINENO LINES MACHTYPE OLDPWD OPTARG OPTIND OSTYPE PIPESTATUS PPID PWD RANDOM SECONDS "
+        "SHELLOPTS SHLVL SRANDOM UID _ FREEHAND_SESSION").split()
 
-# Runs from the EXIT trap, and in bash 3.2 too (macOS). It reads names line by line rather than splitting
-# $(compgen -v) on IFS, which the command may have changed; and it uses no `local`, because `declare -p` inside a
-# function would print a local in place of the global of the same name. `declare -p` with no names would print every
-# variable, read-only ones included, hence the guard.
+# The shell code below runs in bash 3.2 too (macOS): no associative arrays, no ${var@A}, no mapfile. It reads names
+# line by line rather than splitting $(compgen -v) on IFS, which the command may have changed, and it uses no
+# `local`, because `declare -p` inside a function would print a local in place of the global of the same name.
+
+# Before env.sh is sourced: the variables this bash starts with (its environment, after the login profile), each
+# value copied to __fh_b_<name>, and which of them are exported. The save compares against these.
+_BASELINE = r"""__fh_base=" "
+while IFS= read -r __fh_n; do
+  __fh_base="$__fh_base$__fh_n "
+  eval "__fh_b_$__fh_n=\"\${$__fh_n[*]-}\""
+done < <(compgen -v)
+__fh_bx=" $(compgen -e | tr '\n' ' ') "
+"""
+
+# From the EXIT trap: keep what differs from the baseline (a new variable, a new value, a change of export) and
+# record what was removed.
 _SAVE = r"""__fh_save() {
   unset -f __fh_save
   __fh_names=()
+  __fh_now=" "
+  __fh_nx=" $(compgen -e | tr '\n' ' ') "
   while IFS= read -r __fh_n; do
+    __fh_now="$__fh_now$__fh_n "
     case " $__fh_skip " in *" $__fh_n "*) continue ;; esac
     case $__fh_n in __fh_*) continue ;; esac
+    case $__fh_base in
+      *" $__fh_n "*)
+        __fh_was=no; __fh_is=no
+        case $__fh_bx in *" $__fh_n "*) __fh_was=yes ;; esac
+        case $__fh_nx in *" $__fh_n "*) __fh_is=yes ;; esac
+        if eval "[ \"\${$__fh_n[*]-}\" = \"\${__fh_b_$__fh_n-}\" ]" && [ $__fh_was = $__fh_is ]; then continue; fi
+        ;;
+    esac
     __fh_names+=("$__fh_n")
   done < <(compgen -v)
   {
     if [ ${#__fh_names[@]} -gt 0 ]; then declare -p "${__fh_names[@]}" 2>/dev/null; fi
+    IFS=' '                            # the command's IFS is saved above; the shell exits after this
+    for __fh_n in $__fh_base; do
+      case " $__fh_skip " in *" $__fh_n "*) continue ;; esac
+      case $__fh_n in __fh_*) continue ;; esac
+      case $__fh_now in *" $__fh_n "*) ;; *) echo "unset $__fh_n" ;; esac
+    done
     declare -f
     alias -p
   } > "$__fh_d/env.sh.tmp" && mv -f "$__fh_d/env.sh.tmp" "$__fh_d/env.sh"
@@ -71,12 +102,16 @@ def cwd(session: Path, name: str) -> str | None:
 
 def _restore(d: Path, workdir: str, name: str) -> str:
     q, w = shlex.quote(str(d)), shlex.quote(workdir)
-    # Sourced quietly: a variable that is read-only in this bash cannot be set again, and that is fine.
+    # expand_aliases: a non-interactive bash ignores aliases otherwise; `eval` parses the command after this, so the
+    # shell's saved aliases work in it. env.sh is sourced quietly: a read-only variable cannot be set again, and
+    # that is fine.
     return (f"__fh_d={q}\n"
             f"__fh_skip={shlex.quote(' '.join(SKIP))}\n"
+            + _BASELINE +
+            "shopt -s expand_aliases\n"
             'if [ -f "$__fh_d/env.sh" ]; then . "$__fh_d/env.sh" 2>/dev/null; fi\n'
             '__fh_c=$(cat "$__fh_d/cwd" 2>/dev/null)\n'
-            f'if [ -n "$__fh_c" ] && ! cd -- "$__fh_c" 2>/dev/null; then\n'
+            'if [ -n "$__fh_c" ] && ! cd -- "$__fh_c" 2>/dev/null; then\n'
             f'  echo "[shell {name}: $__fh_c is gone; starting in {workdir}]"; cd -- {w}\n'
             f'elif [ -z "$__fh_c" ]; then cd -- {w}; fi\n'
             "unset __fh_c\n")
