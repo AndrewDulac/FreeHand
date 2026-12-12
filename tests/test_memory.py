@@ -1,0 +1,140 @@
+"""Memory across sessions (#1): none by default, notes, or an append-only SQLite event log. Bash and files are real."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import subprocess
+
+from fakes import FakeResponses, call, expected_prompt, load_runtime, make_session, say, transcript
+
+QUERY = ("python3 -c \"import sqlite3,os; db=sqlite3.connect(os.environ['FREEHAND_EVENTS']); "
+         "print(sorted({r[0] for r in db.execute('SELECT session FROM events')}))\"")
+
+
+def run(tmp_path, name, script, **config):
+    srv = FakeResponses(script)
+    try:
+        h = make_session(tmp_path / name, srv.url, **config)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    return h, srv
+
+
+def outputs(h):
+    return [i["output"] for i in transcript(h) if i.get("type") == "function_call_output"]
+
+
+def rows(path):
+    db = sqlite3.connect(str(path))
+    try:
+        return [(s, t, k, json.loads(d)) for s, t, k, d in
+                db.execute("SELECT session, turn, kind, data FROM events ORDER BY id")]
+    finally:
+        db.close()
+
+
+def test_without_memory_nothing_changes(tmp_path):
+    count = "env | grep -cE '^FREEHAND_(EVENTS|NOTES|SESSION_ID)='"
+    h, srv = run(tmp_path, "a", [[call("bash", 1, command=count)], [say("ok")]])
+    assert srv.requests[0]["instructions"] == expected_prompt(h)
+    assert outputs(h)[0].startswith("0\n")
+    assert not (tmp_path / "a" / "memory").exists()
+
+
+def test_the_event_log_records_every_event_and_the_model_is_told_where(tmp_path):
+    db = tmp_path / "memory" / "project.db"
+    h, srv = run(tmp_path, "a", [[say("Looking."), call("bash", 1, command="echo hello; echo $FREEHAND_EVENTS")],
+                                 [say("done")]], memory="events", memory_path=str(db))
+    prompt = srv.requests[0]["instructions"]
+    assert prompt.startswith(expected_prompt(h)) and f"the SQLite database {db}, table events(" in prompt
+    assert outputs(h)[0].startswith(f"hello\n{db}\n")
+    events = rows(db)
+    kinds = [k for _, _, k, _ in events]
+    for kind in ("session_start", "user", "model_call", "tool_call", "tool_result", "meter", "finish"):
+        assert kind in kinds, kind
+    assert len({s for s, _, _, _ in events}) == 1
+    user = next(d for _, _, k, d in events if k == "user")
+    assert user["text"] == "Create hello.txt containing hello.\n"
+    result = next(d for _, _, k, d in events if k == "tool_result")
+    assert result["text"] == f"hello\n{db}\n" and result["exit_code"] == 0
+    call_ = next(d for _, _, k, d in events if k == "tool_call")
+    assert json.loads(call_["args"])["command"].startswith("echo hello")
+    meters = [(t, d) for _, t, k, d in events if k == "meter"]
+    assert [t for t, _ in meters] == [1, 2] and meters[-1][1]["input_tokens"] > 0
+    # the journal keeps pointing to the output file rather than holding the output
+    journal = [json.loads(ln) for ln in (h / "log" / "journal.jsonl").read_text().splitlines()]
+    assert all("text" not in r for r in journal if r["kind"] == "tool_result")
+
+
+def test_a_second_session_finds_the_first_in_the_log(tmp_path):
+    db = tmp_path / "project.db"
+    run(tmp_path, "one", [[call("bash", 1, command="echo first")], [say("ok")]], memory="events", memory_path=str(db))
+    h, _ = run(tmp_path, "two", [[call("bash", 1, command=QUERY + "; echo $FREEHAND_SESSION_ID")], [say("ok")]],
+               memory="events", memory_path=str(db))
+    sessions = {s for s, _, _, _ in rows(db)}
+    assert len(sessions) == 2
+    out = outputs(h)[0].splitlines()
+    assert out[0] == repr(sorted(sessions)) and out[1] in sessions
+
+
+def test_notes_open_the_first_message_of_a_new_session(tmp_path):
+    notes = tmp_path / "notes.md"
+    notes.write_text("The tests run with make check.\n")
+    h, srv = run(tmp_path, "a", [[call("bash", 1, command="echo $FREEHAND_NOTES")], [say("ok")]],
+                 memory="notes", memory_path=str(notes))
+    prompt = srv.requests[0]["instructions"]
+    assert prompt.startswith(expected_prompt(h))
+    assert f"keep notes for later sessions in this project in {notes}" in prompt
+    first = srv.requests[0]["input"][0]["content"][0]["text"]
+    assert first == (f'<notes path="{notes}">\nThe tests run with make check.\n</notes>\n\n'
+                     "Create hello.txt containing hello.\n")
+    assert outputs(h)[0].startswith(f"{notes}\n")
+
+
+def test_no_notes_yet_means_no_block(tmp_path):
+    notes = tmp_path / "notes.md"
+    _, srv = run(tmp_path, "a", [[say("ok")]], memory="notes", memory_path=str(notes))
+    assert srv.requests[0]["input"][0]["content"][0]["text"] == "Create hello.txt containing hello.\n"
+
+
+def test_an_interactive_session_gets_its_notes_with_the_first_message_only(tmp_path):
+    notes = tmp_path / "notes.md"
+    notes.write_text("remember this")
+    srv = FakeResponses([[say("one")], [say("two")]])
+    try:
+        h = make_session(tmp_path, srv.url, memory="notes", memory_path=str(notes))
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        agent.submit("first")
+        agent.submit("second")
+    finally:
+        srv.close()
+    users = [i["content"][0]["text"] for i in transcript(h) if i.get("role") == "user"]
+    assert users[0] == f'<notes path="{notes}">\nremember this\n</notes>\n\nfirst'
+    assert users[-1] == "second"
+
+
+def test_an_unknown_memory_kind_is_refused_and_an_unwritable_log_does_not_stop_the_agent(tmp_path):
+    _, srv = run(tmp_path, "a", [[say("ok")]], memory="everything", memory_path=str(tmp_path / "x.db"))
+    notes = " ".join(t for i in srv.requests[0]["input"] for c in i.get("content") or [] if isinstance(c, dict)
+                     for t in [c.get("text") or ""])
+    assert "memory in config.json must be null" in notes
+    blocked = tmp_path / "dir.db"
+    blocked.mkdir()
+    h, _ = run(tmp_path, "b", [[say("ok")]], memory="events", memory_path=str(blocked))
+    assert "no events are kept" in (h / "log" / "harness.log").read_text()
+
+
+def test_sessions_of_one_project_share_a_memory_file(tmp_path, monkeypatch):
+    from freehand import session
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path / "home"))
+    repo = tmp_path / "my repo"
+    (repo / "sub").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    other = tmp_path / "elsewhere" / "my repo"
+    other.mkdir(parents=True)
+    a, b = session.memory_path(repo, "events"), session.memory_path(repo / "sub", "events")
+    assert a == b and a.parent == tmp_path / "home" / "memory" and a.name.startswith("my_repo-") and a.suffix == ".db"
+    assert session.memory_path(other, "events") != a
+    assert session.memory_path(repo, "notes").suffix == ".md"
