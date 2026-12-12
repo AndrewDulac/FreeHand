@@ -596,6 +596,9 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     prompt += DISPLAY_NOTE if web else ""
     (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
     config = new_config(cwd, interactive=interactive, overrides=overrides)
+    if worktree and config.get("memory") in ("notes", "events") and not (overrides or {}).get("memory_path"):
+        # a worktree's sessions share the memory of the project it belongs to, as they share its trust
+        config["memory_path"] = str(memory_path(Path(worktree["project"]), config["memory"]))
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
     # a worktree of a project (its own branch and folder) is trusted as the project's main folder is

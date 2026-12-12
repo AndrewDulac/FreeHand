@@ -106,6 +106,7 @@ def test_an_interactive_session_gets_its_notes_with_the_first_message_only(tmp_p
         h = make_session(tmp_path, srv.url, memory="notes", memory_path=str(notes))
         agent = load_runtime(h).Agent(h)
         agent.start()
+        agent.notes.append("[harness] a note queued before the first message")   # e.g. after a /model pick
         agent.submit("first")
         agent.submit("second")
     finally:
@@ -138,3 +139,25 @@ def test_sessions_of_one_project_share_a_memory_file(tmp_path, monkeypatch):
     assert a == b and a.parent == tmp_path / "home" / "memory" and a.name.startswith("my_repo-") and a.suffix == ".db"
     assert session.memory_path(other, "events") != a
     assert session.memory_path(repo, "notes").suffix == ".md"
+
+
+def test_the_notes_folder_exists_before_the_model_first_writes(tmp_path):
+    notes = tmp_path / "memory" / "project.md"
+    h, _ = run(tmp_path, "a", [[call("bash", 1, command='echo "keep this" > "$FREEHAND_NOTES"')], [say("ok")]],
+               memory="notes", memory_path=str(notes))
+    assert outputs(h)[0].startswith("[exit 0") and notes.read_text() == "keep this\n"
+
+
+def test_a_worktree_session_shares_its_projects_memory(tmp_path, monkeypatch):
+    from freehand import session
+    repo, tree = tmp_path / "repo", tmp_path / "repo-feature"
+    for d in (repo, tree):
+        d.mkdir()
+        subprocess.run(["git", "init", "-q", str(d)], check=True)
+    session.settings_path().parent.mkdir(parents=True, exist_ok=True)
+    session.settings_path().write_text(json.dumps({"memory": "events"}))
+    d = session.create(tree, interactive=True, worktree={"project": repo, "branch": "feature", "base": "main"})
+    cfg = json.loads((d / "config.json").read_text())
+    assert cfg["memory"] == "events" and cfg["memory_path"] == str(session.memory_path(repo, "events"))
+    plain = session.create(repo, interactive=True)
+    assert json.loads((plain / "config.json").read_text())["memory_path"] == cfg["memory_path"]

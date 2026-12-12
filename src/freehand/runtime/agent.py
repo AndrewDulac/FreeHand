@@ -922,6 +922,12 @@ class Agent:
                 self.events = _memory.EventLog(path, self.meta["session_id"])
             except Exception as exc:  # noqa: BLE001
                 self.log(f"event log {path} could not be opened ({exc.__class__.__name__}: {exc}); no events are kept")
+        elif kind == "notes" and path:
+            # The folder is there as the event log's is, so the arms differ by their prompt sentence alone.
+            try:
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                self.log(f"notes folder for {path} could not be made ({exc.__class__.__name__}: {exc})")
 
     def load_config(self) -> None:
         p = self.h / "config.json"
@@ -1698,8 +1704,12 @@ class Agent:
             return 1 if status in ("error", "stopped_usage_limit") else 0
 
     def notes_block(self) -> str:
-        """With memory: notes, the notes that open a new session's first message."""
-        return _memory.notes_block(self.cfg.get("memory_path")) if self.cfg.get("memory") == "notes" else ""
+        """With memory: notes, the notes for the first message the person (or task.md) sends in this session, once:
+        not judged by an empty transcript, since a harness note or a shared `!command` can come before it."""
+        if self.cfg.get("memory") != "notes" or self.meta.get("notes_given"):
+            return ""
+        self.meta["notes_given"] = True
+        return _memory.notes_block(self.cfg.get("memory_path"))
 
     def add_user_context(self, text: str) -> None:
         """Interactive, between turns: something the person shares without asking for a turn (e.g. `!command`).
@@ -1725,8 +1735,7 @@ class Agent:
                 self._check_cancel()
                 self.load_transcript_if_edited(when="between turns")    # e.g. edited by the person with /context
                 self.flush_notes()
-                if not self.items:
-                    text = self.notes_block() + text
+                text = self.notes_block() + text
                 self.items.append(self.provider.user([{"type": "input_text", "text": text}, *(images or [])]))
                 self.journal("user", text=text, images=len(images or []))
                 self.meta["status"] = "running"
