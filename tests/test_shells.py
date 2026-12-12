@@ -144,14 +144,16 @@ def test_the_inherited_environment_is_not_written_down_but_changes_to_it_are(tmp
     monkeypatch.setenv("FH_TEST_SECRET", "s3cret-value")
     monkeypatch.setenv("FH_TEST_GONE", "here")
     monkeypatch.setenv("FH_TEST_LOCAL", "private-value")
+    monkeypatch.setenv("FH_TEST_CHANGED", "old")
     h, outs = run_calls(
         tmp_path,
-        {"command": "export PATH=\"/opt/fh-test:$PATH\"; unset FH_TEST_GONE; export -n FH_TEST_LOCAL; MINE=1",
+        {"command": "export PATH=\"/opt/fh-test:$PATH\"; unset FH_TEST_GONE; export -n FH_TEST_LOCAL; MINE=1; "
+                    "FH_TEST_CHANGED=new; export -n FH_TEST_CHANGED",
          "shell": "s"},
         {"command": "echo \"${PATH%%:*} ${FH_TEST_GONE:-unset} $MINE $FH_TEST_SECRET $FH_TEST_LOCAL\"; "
-                    "env | grep -c '^FH_TEST_LOCAL='", "shell": "s"},
+                    "env | grep -cE '^FH_TEST_(LOCAL|CHANGED)='; echo $FH_TEST_CHANGED", "shell": "s"},
     )
-    assert outs[1].splitlines()[:2] == ["/opt/fh-test unset 1 s3cret-value private-value", "0"]
+    assert outs[1].splitlines()[:3] == ["/opt/fh-test unset 1 s3cret-value private-value", "0", "new"]
     saved = (h / "shells" / "s" / "env.sh").read_text()
     assert "s3cret-value" not in saved and "private-value" not in saved and "HOME=" not in saved
     assert "export -n FH_TEST_LOCAL" in saved

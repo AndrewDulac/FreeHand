@@ -62,11 +62,9 @@ _SAVE = r"""__fh_save() {
         __fh_was=no; __fh_is=no
         case $__fh_bx in *" $__fh_n "*) __fh_was=yes ;; esac
         case $__fh_nx in *" $__fh_n "*) __fh_is=yes ;; esac
-        if eval "[ \"\${$__fh_n[*]-}\" = \"\${__fh_b_$__fh_n-}\" ]"; then
-          # Same value: only an export taken away is news, and it is kept without the (inherited) value.
-          if [ $__fh_was = yes ] && [ $__fh_is = no ]; then __fh_unexport="$__fh_unexport $__fh_n"; fi
-          continue
-        fi
+        # `declare --` on restore would not take an export away, so that is kept apart, and without the value.
+        if [ $__fh_was = yes ] && [ $__fh_is = no ]; then __fh_unexport="$__fh_unexport $__fh_n"; fi
+        if eval "[ \"\${$__fh_n[*]-}\" = \"\${__fh_b_$__fh_n-}\" ]"; then continue; fi
         ;;
     esac
     __fh_names+=("$__fh_n")
