@@ -2398,6 +2398,8 @@ class Interactive:
             self.undo()
         elif cmd == "/help":
             self.help()
+        elif cmd == "/model" and self.agent.items:
+            self.say(f"A session keeps one model ({self.agent.cfg['model']}); /new starts one with another.", "dim")
         elif cmd == "/model":
             if not arg:
                 models = self.models()

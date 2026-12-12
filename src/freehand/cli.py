@@ -594,10 +594,9 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     console = Console(stderr=True, highlight=False)
     json_out = sys.stdout if as_json else None
     if d is not None:
-        bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
-        if bound:                                    # a session keeps the API it was started with
-            flags = ", ".join("--" + k.replace("_", "-") for k in bound)
-            print(f"Ignored for a resumed session: {flags}.", file=sys.stderr)
+        bound = [k for k in overrides if k in session.PROFILE_KEYS]
+        if bound:                                    # a session keeps the model and API it was started with
+            print(f"Ignored for a resumed session, which keeps its model: {resumed_flags(bound)}.", file=sys.stderr)
         rc, summary = ui.run_headless(d, console=console, json_out=json_out, message=task.strip(),
                                       overrides={k: v for k, v in overrides.items() if k not in bound})
     else:
@@ -629,7 +628,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     return rc
 
 
-VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env"}
+VALUE_OPTIONS = {"-p", "--print", "--profile", "--model", "--effort", "--provider", "--api-base", "--api-key-env"}
 
 
 def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str | None]:
@@ -702,13 +701,16 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
         d = session.create(cwd, interactive=True, overrides=overrides)
     app = ui.Interactive(d, cwd, first=getattr(args, "first", None), overrides=overrides)
     if resumed:
-        bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
-        if bound:                                    # the transcript is in the session's provider format
-            print(f"Ignored for a resumed session: {', '.join('--' + k.replace('_', '-') for k in bound)}.", file=sys.stderr)
-        for key, value in overrides.items():         # model and effort apply to it, without becoming defaults
-            if key not in bound:
-                app.agent.cfg[key] = value
+        bound = [k for k in overrides if k in session.PROFILE_KEYS]
+        if bound:                                    # a session keeps the model and API it was started with
+            print(f"Ignored for a resumed session, which keeps its model: {resumed_flags(bound)}.", file=sys.stderr)
     return app.run()
+
+
+def resumed_flags(keys: list[str]) -> str:
+    flags = {"reasoning_effort": "--effort", "model": "--model", "provider": "--provider", "api_base": "--api-base",
+             "api_key_env": "--api-key-env"}
+    return ", ".join(dict.fromkeys(flags.get(k, "--profile") for k in keys))
 
 
 def cmd_sessions(args: argparse.Namespace) -> int:
@@ -1216,6 +1218,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="resume a session by ID (prefix), or pick one from this directory")
     parser.add_argument("--fork", "--fork-session", dest="fork", action="store_true",
                         help="with --resume or -c: go on in a copy of the session, leaving it as it was")
+    parser.add_argument("--profile", dest="session_profile", metavar="NAME",
+                        help="start the session with a profile from the settings (its model and reasoning effort); "
+                             "--model and --effort override it")
     parser.add_argument("--model", dest="session_model", help="model for this session")
     parser.add_argument("--effort", dest="session_effort", choices=["none", "low", "medium", "high", "xhigh", "max"],
                         help="reasoning effort for this session, among those the model takes (none: thinking off)")
@@ -1349,9 +1354,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.command:
         return int(args.func(args))
     cwd = Path.cwd()
-    overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
-                                    ("provider", args.provider), ("api_base", args.api_base),
-                                    ("api_key_env", args.api_key_env)) if v}
+    overrides: dict[str, Any] = {}
+    if args.session_profile:
+        try:
+            overrides = session.profile_overrides(args.session_profile)
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 2
+    overrides.update({k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
+                                         ("provider", args.provider), ("api_base", args.api_base),
+                                         ("api_key_env", args.api_key_env)) if v})
     if args.provider == "openai-chat" and not (args.api_base and args.session_model):
         print("--provider openai-chat needs --api-base and --model (for example --api-base https://openrouter.ai/api/v1 "
               "--model <model id> --api-key-env OPENROUTER_API_KEY).", file=sys.stderr)

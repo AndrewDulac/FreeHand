@@ -182,6 +182,41 @@ def read_settings() -> dict[str, Any]:
     return data
 
 
+# What a profile may set: the model and how it is reached, and its thinking level. Fixed when a session starts.
+PROFILE_KEYS = ("model", "reasoning_effort", "provider", "api_base", "api_key_env", "request_extra", "context_window",
+                "max_output_tokens", "service_tier")
+
+
+def profiles(settings: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    """The named profiles in the settings (`profiles`), each {"model": ..., "reasoning_effort": ..., "description":
+    ...}; entries that are not objects with a model are left out."""
+    raw = (load_settings() if settings is None else settings).get("profiles")
+    if not isinstance(raw, dict):
+        return {}
+    return {str(name): spec for name, spec in raw.items()
+            if isinstance(spec, dict) and isinstance(spec.get("model"), str) and spec["model"]}
+
+
+def profile_overrides(name: str, settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The session settings profile *name* stands for. Raises ValueError, naming the profiles there are, when there
+    is no such profile."""
+    found = profiles(settings)
+    if name not in found:
+        there = ", ".join(sorted(found)) or "none"
+        raise ValueError(f"No profile {name!r} in {settings_path()} (profiles: {there}).")
+    return {k: v for k, v in found[name].items() if k in PROFILE_KEYS and v is not None}
+
+
+def parent_session() -> str | None:
+    """The session whose command started this one: Freehand sets $FREEHAND_SESSION for every command the model
+    runs, so a session started from bash is that session's child."""
+    raw = os.environ.get("FREEHAND_SESSION")
+    if not raw:
+        return None
+    d = Path(raw)
+    return d.name if (d / "session.json").is_file() else None
+
+
 def load_settings() -> dict[str, Any]:
     """The settings, or {} when the file cannot be used: the command line refuses to start with such a file
     (cli.main), so this only happens when it breaks while a session is open."""
@@ -594,6 +629,9 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     (d / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
     info = {"id": sid, "cwd": str(cwd), "project": str(cwd) if project else None,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "interactive": interactive}
+    parent = parent_session()
+    if parent:
+        info["parent"] = parent
     if worktree and project:
         info.update(project=str(worktree["project"]), worktree={k: str(worktree.get(k) or "")
                                                                  for k in ("branch", "base")})
@@ -1074,6 +1112,15 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
     names = list(mcp.servers(load_settings())) if mcp_names is None else mcp_names
     if names:
         parts.append(mcp.note(names, own_command() + " mcp"))
+    found = profiles()
+    if found:
+        rows = "\n".join(f"- {name}: " + (f"{spec['description']} " if spec.get("description") else "")
+                         + f"({spec['model']}" + (f", {spec['reasoning_effort']}" if spec.get("reasoning_effort")
+                                                  else "") + ")"
+                         for name, spec in sorted(found.items()))
+        parts.append(f"<profiles>\nStart a copy of yourself from bash with `{own_command()} -p TASK --profile NAME`: "
+                     "it works on TASK in the folder it is started in and prints its final reply on standard output "
+                     f"(add --json for one event per line). Profiles:\n{rows}\n</profiles>")
     return "<context>\n" + "\n".join(parts) + "\n</context>\n\n"
 
 
