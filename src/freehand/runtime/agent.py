@@ -933,7 +933,9 @@ class Agent:
         self.events = None
         if kind == "events" and path:
             try:
-                self.events = _memory.EventLog(path, self.meta["session_id"])
+                # A session started by another one's command inherits its $FREEHAND_SESSION_ID: that is the parent.
+                parent = os.environ.get("FREEHAND_SESSION_ID") or None
+                self.events = _memory.EventLog(path, self.meta["session_id"], parent)
             except Exception as exc:  # noqa: BLE001
                 self.log(f"event log {path} could not be opened ({exc.__class__.__name__}: {exc}); no events are kept")
         elif kind == "notes" and path:
@@ -1671,7 +1673,12 @@ class Agent:
 
     def _reap_job(self, p: subprocess.Popen, name: str | None, log: Path) -> None:
         rc = p.wait()                          # also reaps it: no zombie for the rest of the session
-        self.journal("job_exit", pid=p.pid, exit_code=rc, log=str(log), **({"shell": name} if name else {}))
+        try:                                   # the event log keeps every command's full output, a job's included
+            text = log.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = None
+        self.journal("job_exit", event_extra={"text": text} if text is not None else None, pid=p.pid, exit_code=rc,
+                     log=str(log), **({"shell": name} if name else {}))
 
     @contextlib.contextmanager
     def _session_lock(self) -> Iterator[None]:

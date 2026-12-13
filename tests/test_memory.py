@@ -183,3 +183,27 @@ def test_a_worktree_session_shares_its_projects_memory(tmp_path, monkeypatch):
     assert cfg["memory"] == "events" and cfg["memory_path"] == str(session.memory_path(repo, "events"))
     plain = session.create(repo, interactive=True)
     assert json.loads((plain / "config.json").read_text())["memory_path"] == cfg["memory_path"]
+
+
+def test_a_session_started_from_anothers_command_records_it_as_parent(tmp_path, monkeypatch):
+    db = tmp_path / "project.db"
+    h, _ = run(tmp_path, "one", [[call("bash", 1, command="echo $FREEHAND_SESSION_ID")], [say("ok")]],
+               memory="events", memory_path=str(db))
+    first = outputs(h)[0].splitlines()[0]
+    monkeypatch.setenv("FREEHAND_SESSION_ID", first)      # as a command of session one would pass it on
+    run(tmp_path, "two", [[say("ok")]], memory="events", memory_path=str(db))
+    with sqlite3.connect(str(db)) as c:
+        parents = dict(c.execute("SELECT session, parent FROM events GROUP BY session"))
+    assert parents.pop(first) is None and list(parents.values()) == [first]
+
+
+def test_a_background_jobs_output_goes_into_the_event_log_when_it_ends(tmp_path):
+    import time
+    db = tmp_path / "project.db"
+    run(tmp_path, "a", [[call("bash", 1, command="echo bg-out", background=True)], [say("ok")]],
+        memory="events", memory_path=str(db))
+    end = time.time() + 10
+    while time.time() < end and not [d for _, _, k, d in rows(db) if k == "job_exit"]:
+        time.sleep(0.05)
+    job = next(d for _, _, k, d in rows(db) if k == "job_exit")
+    assert job["exit_code"] == 0 and job["text"] == "bg-out\n\n[exit 0]\n"
