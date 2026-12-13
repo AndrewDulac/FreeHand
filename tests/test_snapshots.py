@@ -379,7 +379,6 @@ def test_undo_keeps_a_later_edit_elsewhere_in_the_file(tmp_path):
     assert (work / "a.txt").read_text() == LINES.replace("line 7", "mine 7")
 
 
-
 def test_undo_merges_even_when_freehand_runs_in_a_folder_git_cannot_use(tmp_path, monkeypatch):
     # FreeHand#7: git merge-file ran in the process's folder and failed there, which looked like a conflict.
     broken = tmp_path / "broken"
@@ -391,6 +390,7 @@ def test_undo_merges_even_when_freehand_runs_in_a_folder_git_cannot_use(tmp_path
     monkeypatch.chdir(broken)
     snaps.undo(require_end=True)
     assert (work / "a.txt").read_text() == LINES.replace("line 7", "mine 7")
+
 
 def test_files_whose_lines_cannot_be_merged_are_conflicts(tmp_path):
     work, snaps, turn = turns(tmp_path, {"pic.bin": "\0one", "keep.txt": "k\n"})
