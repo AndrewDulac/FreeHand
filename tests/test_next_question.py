@@ -53,7 +53,7 @@ def test_one_tool_free_request_uses_public_text_and_never_executes_tools(tmp_pat
         assert request["tools"] == [] and request["model"] == cfg["model"]
         wire = json.dumps(request)
         assert "Fix this failure" in wire and "Fixed it." in wire
-        assert "private" not in wire and "## Progress updates" not in wire
+        assert "private" not in wire and "## Progress updates" not in wire and "journal.jsonl" not in wire
         assert not (tmp_path / "MUST_NOT_EXIST").exists()
         assert cfg["progress_updates"] is True and cfg["request_extra"]["model"] == "wrong"
     finally:

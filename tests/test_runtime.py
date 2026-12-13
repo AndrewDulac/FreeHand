@@ -135,6 +135,7 @@ def test_prompt_names_the_real_transcript_path(tmp_path):
     assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]
     assert (f"The journal of every model call and command is {h / 'log' / 'journal.jsonl'}, and each command's full "
             f"output is saved in {h / 'log' / 'outputs'}.") in sent
+    assert "setsid" not in json.dumps(srv.requests[0]["tools"])     # not on macOS; nohup is everywhere
 
 
 def test_journal_sentence_can_be_turned_off(tmp_path):
@@ -146,7 +147,6 @@ def test_journal_sentence_can_be_turned_off(tmp_path):
         srv.close()
     sent = srv.requests[0]["instructions"]
     assert sent == expected_prompt(h, journal=False) and "journal.jsonl" not in sent
-    assert "setsid" not in json.dumps(srv.requests[0]["tools"])     # not on macOS; nohup is everywhere
 
 
 def test_gateway_model_names_get_the_builtin_price(tmp_path):
