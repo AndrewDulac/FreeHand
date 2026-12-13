@@ -1998,7 +1998,7 @@ class Interactive:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
         if self.fresh:
-            text = session.context_block(self.cwd, project=self.trusted()) + text
+            text = self.agent.notes_block() + session.context_block(self.cwd, project=self.trusted()) + text
             self.fresh = False
         t0 = time.time()
 

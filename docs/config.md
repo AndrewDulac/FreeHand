@@ -43,6 +43,7 @@ replaced by defaults and never written over.
 | `gateway` | an object | none | one service for several model families: see [gateway.md](gateway.md) |
 | `mcp_servers` | `{"<name>": {...}}` | none | MCP servers, written by `freehand mcp add`: see [MCP servers](usage.md#mcp-servers) |
 | `profiles` | `{"<name>": {"model": ..., "reasoning_effort": ..., "description": ...}}` | none | named model settings (also `provider`, `api_base`, `api_key_env`, `request_extra`, `context_window`, `max_output_tokens`, `service_tier`) for `freehand --profile NAME`; listed in a session's first message so the model can start a copy of itself with one. A session keeps the model it starts with: `/model` works only before its first message, and resuming ignores `--model`, `--effort` and `--profile` |
+| `memory` | `null`, `notes`, `events` | `null` | memory across sessions of a project, kept in `~/.freehand/memory/`: a notes file the model may write, given back at the start of each new session, or an append-only SQLite log of every event that the model may query. Each adds one sentence to the prompt |
 
 `model`, `api_base`, `api_key_env`, `auth`, `request_extra` and `service_tier` belong to the `provider` in the same
 file; a session started with another `--provider` does not take them.

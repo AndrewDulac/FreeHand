@@ -22,7 +22,7 @@ When changing `src/freehand/runtime/`, verify stdlib-only Python 3.9 imports:
 ```bash
 uv run --no-project --python 3.9 python -I -c \
   "import sys; sys.path.insert(0, 'src/freehand/runtime')
-import agent, providers, auth, shellenv, shells, wsclient, calltrace"
+import agent, providers, auth, shellenv, shells, memory, wsclient, calltrace"
 ```
 
 When changing `desktop/`, run `python3 ../.github/scripts/npm_audit.py`, `npm run test:build-deps`, and

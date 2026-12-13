@@ -57,6 +57,7 @@ try:                                   # imported as freehand.runtime.agent
     from . import progress as _progress
     from . import shellenv as _shellenv
     from . import shells as _shells
+    from . import memory as _memory
     from . import calltrace as _trace
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -66,6 +67,7 @@ except ImportError:                    # run as a script (container mode): its o
     import progress as _progress  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
     import shells as _shells  # noqa: E402
+    import memory as _memory  # noqa: E402
     import calltrace as _trace  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
 StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamInterrupted
@@ -227,6 +229,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "stream_max_retries": 5,
     "unbounded_connection_retries": True,
     "stream_idle_timeout_ms": 300000,
+    "memory": None,
+    "memory_path": None,
     "_doc": {
         "model": "logical model name sent to the API (the proxy at api_base maps it to deployments)",
         "api_base": "OpenAI-compatible Responses API base URL including the version; POST {api_base}/responses",
@@ -267,6 +271,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "stream_max_retries": "stream reconnection retries per transport (0-100, default 5)",
         "unbounded_connection_retries": "keep waiting for failed remote connections until cancelled",
         "stream_idle_timeout_ms": "milliseconds without response data before reconnecting (default 300000)",
+        "memory": "null | notes | events: memory across sessions (see runtime/memory.py); null = none",
+        "memory_path": "the notes file or the SQLite event log that the sessions of a project share",
         "accounts": "gateway prefix -> one account behind it, e.g. {\"gw-\": \"team-a\"}: gw-gpt-6-astra is "
                     "requested as gw/gpt-6-astra@team-a (LiteLLM deployment names); null = the gateway picks",
     },
@@ -775,6 +781,8 @@ class Agent:
         except Exception:  # noqa: BLE001
             self.user = "the current user"
         self.provider: Any = _providers.get(None)
+        self.events: Any = None                        # the event log, with memory: events
+        self._events_failed = False
 
     @property
     def tools(self) -> list[dict[str, Any]]:
@@ -900,10 +908,40 @@ class Agent:
             self.stream_listener(kind, data)
         self.observe("stream", event=kind, data=data)
 
-    def journal(self, kind: str, **fields: Any) -> None:
+    def journal(self, kind: str, event_extra: dict[str, Any] | None = None, **fields: Any) -> None:
+        """A line in log/journal.jsonl, and an event in the event log with *event_extra* added (such as a command's
+        whole output, which the journal only points to)."""
         rec = {"ts": round(now(), 3), "turn": self.meta["turn"], "kind": kind, **fields}
         with open(self.log_dir / "journal.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        self.event(kind, **fields, **(event_extra or {}))
+
+    def event(self, kind: str, **data: Any) -> None:
+        """An event for the event log, when there is one. A failed write is logged, never raised: memory must not stop
+        the agent."""
+        if self.events is None:
+            return
+        try:
+            self.events.add(round(now(), 3), self.meta["turn"], kind, data)
+        except Exception as exc:  # noqa: BLE001
+            if not self._events_failed:
+                self._events_failed = True
+                self.log(f"event log {self.events.path}: {exc.__class__.__name__}: {exc}; events are being lost")
+
+    def setup_memory(self) -> None:
+        kind, path = self.cfg.get("memory"), self.cfg.get("memory_path")
+        self.events = None
+        if kind == "events" and path:
+            try:
+                self.events = _memory.EventLog(path, self.meta["session_id"])
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"event log {path} could not be opened ({exc.__class__.__name__}: {exc}); no events are kept")
+        elif kind == "notes" and path:
+            # The folder is there as the event log's is, so the arms differ by their prompt sentence alone.
+            try:
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                self.log(f"notes folder for {path} could not be made ({exc.__class__.__name__}: {exc})")
 
     def load_config(self) -> None:
         p = self.h / "config.json"
@@ -923,6 +961,10 @@ class Agent:
             return
         cfg = dict(DEFAULT_CONFIG)
         cfg.update(data)
+        if cfg.get("memory") is not None and cfg.get("memory") not in _memory.KINDS:
+            self.notes.append(f"[harness] memory in config.json must be null, \"notes\" or \"events\", got "
+                              f"{json.dumps(cfg['memory'])[:100]}; no memory is used.")
+            cfg["memory"] = None
         if not data.get("api_key_env"):
             # Not DEFAULT_CONFIG's OPENAI_API_KEY for a config that names none: key_env() decides, by the address.
             cfg["api_key_env"] = None
@@ -941,6 +983,7 @@ class Agent:
                        .replace("{image_part}", self.provider.image_part))
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
+        self.prompt += _memory.prompt(self.cfg.get("memory"), self.cfg.get("memory_path"))
 
     def switch_api(self, model: str, provider: str, **settings: Any) -> None:
         """Interactive, between turns: move the session to another API (a /model pick of a model that another API
@@ -1531,6 +1574,11 @@ class Agent:
         outfile = self.out_path(k)
         env = _shellenv.filter_env(dict(os.environ), self.cfg.get("shell_environment_policy"))
         env["FREEHAND_SESSION"] = str(self.h)
+        if self.cfg.get("memory") == "events" and self.cfg.get("memory_path"):
+            env["FREEHAND_EVENTS"] = str(self.cfg["memory_path"])
+            env["FREEHAND_SESSION_ID"] = str(self.meta["session_id"])
+        elif self.cfg.get("memory") == "notes" and self.cfg.get("memory_path"):
+            env["FREEHAND_NOTES"] = str(self.cfg["memory_path"])
         if self.pre_bash_hook:
             blocked = self.pre_bash_hook(cmd)
             if blocked:
@@ -1596,7 +1644,8 @@ class Agent:
         text = text[len(prefix):] if text.startswith(prefix) else text
         self.meta["bash_calls"] += 1
         self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1),
-                     chars=len(text), output=str(outfile), **({"shell": name} if name else {}))
+                     chars=len(text), output=str(outfile), event_extra={"text": text},
+                     **({"shell": name} if name else {}))
         shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
         if killed:
             kept = f"; shell {name} kept its state from before" if name else ""
@@ -1671,6 +1720,9 @@ class Agent:
         self.provider = _providers.get(self.cfg.get("provider"))
         self.load_prompt()
         self.meta["src_hash"] = src_hash(RUNTIME_DIR)   # the code running now is what is on disk
+        self.setup_memory()
+        self.event("session_start", resumed=resumed, model=self.cfg.get("model"),
+                   reasoning_effort=self.cfg.get("reasoning_effort"), workdir=self.cfg.get("workdir"))
         if resumed:
             self.repair_tool_pairs()
         return resumed
@@ -1682,7 +1734,9 @@ class Agent:
             if not resumed:
                 tf = self.h / "task.md"
                 task = tf.read_text(encoding="utf-8") if tf.exists() else "No task given."
+                task = self.notes_block() + task
                 self.items = [self.provider.user([{"type": "input_text", "text": task}])]
+                self.event("user", text=task)
                 self.save_transcript()
                 self.log(f"start: model={self.cfg['model']} effort={self.cfg['reasoning_effort']} "
                          f"api={self.cfg['api_base']}")
@@ -1691,6 +1745,11 @@ class Agent:
             status, summary = self.run_turn(interactive=False)
             self.finish(status, summary)
             return 1 if status in ("error", "stopped_usage_limit") else 0
+
+    def notes_block(self) -> str:
+        """With memory: notes, the notes that open a conversation's first message: the task of a headless run here,
+        and in the interfaces the message that also gets the context block (again after a rewind to the start)."""
+        return _memory.notes_block(self.cfg.get("memory_path")) if self.cfg.get("memory") == "notes" else ""
 
     def add_user_context(self, text: str) -> None:
         """Interactive, between turns: something the person shares without asking for a turn (e.g. `!command`).
@@ -1914,6 +1973,11 @@ class Agent:
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends
             if self.cfg.get("status_line", True):
                 self.append_note(self.status_line())
+            m = self.meta
+            self.event("meter", context_tokens=m["last_context_tokens"], context_window=self.cfg.get("context_window"),
+                       input_tokens=m["input_tokens"], cached_tokens=m["cached_tokens"],
+                       output_tokens=m["output_tokens"], cost_usd=round(m["cost_usd"], 6) if m.get("cost_known", True)
+                       else None, elapsed_s=round(now() - m["t0"], 1))
             self.save_transcript()
             self.save_meta()
             self.log(self.status_line()[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")

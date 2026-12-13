@@ -6,6 +6,7 @@ config.json, transcript.json, log/, .state/) plus session.json (cwd, created, mo
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import platform
@@ -47,7 +48,7 @@ USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
                  "next_question", "send_reasoning",
-                 "context_window", "max_output_tokens", "model_options", "service_tier")
+                 "context_window", "max_output_tokens", "model_options", "service_tier", "memory")
 RETRY_BUDGET_S = None
 PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
                      "max_output_tokens", "model_options", "service_tier")
@@ -600,9 +601,20 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     config.update(overrides or {})
     config.setdefault("context_window", context_window(str(config["model"])) if config.get("model") else None)
     config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
+    if config.get("memory") in ("notes", "events") and not config.get("memory_path"):
+        config["memory_path"] = str(memory_path(cwd, config["memory"]))
     # Last, once the address is settled: the provider's own key only goes to the provider's own address.
     config["api_key_env"] = providers.key_env(config, providers.get(config.get("provider")))
     return config
+
+
+def memory_path(cwd: Path, kind: str) -> Path:
+    """The notes file or event log every session of *cwd*'s project shares: under ~/.freehand/memory/, named for the
+    project's folder and a hash of its path, so two projects with the same folder name keep apart."""
+    key = project_key(cwd)
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+    name = re.sub(r"[^A-Za-z0-9_.-]", "_", Path(key).name) or "root"
+    return auth.home() / "memory" / f"{name}-{digest}.{'md' if kind == 'notes' else 'db'}"
 
 
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
@@ -619,6 +631,9 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     prompt += DISPLAY_NOTE if web else ""
     (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
     config = new_config(cwd, interactive=interactive, overrides=overrides)
+    if worktree and config.get("memory") in ("notes", "events") and not (overrides or {}).get("memory_path"):
+        # a worktree's sessions share the memory of the project it belongs to, as they share its trust
+        config["memory_path"] = str(memory_path(Path(worktree["project"]), config["memory"]))
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
     # a worktree of a project (its own branch and folder) is trusted as the project's main folder is
