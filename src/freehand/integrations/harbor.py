@@ -48,7 +48,10 @@ COUNTERS = {"n_input_tokens": "input_tokens", "n_cache_tokens": "cached_tokens",
 
 
 def split_sessions(instruction: str) -> list[str]:
-    """The instruction's parts, one per session: split on lines that hold only NEXT_SESSION. Empty parts are dropped."""
+    """The instruction's parts, one per session: split on lines that hold only NEXT_SESSION. Empty parts are dropped.
+    Without the marker the instruction comes back as the one part, as it was."""
+    if NEXT_SESSION not in instruction:
+        return [instruction.strip()]
     parts, cur = [], []
     for line in instruction.splitlines():
         if line.strip() == NEXT_SESSION:
@@ -87,6 +90,7 @@ class FreehandAgent(BaseAgent):
         self.first_caps = {cfg_key: self.overrides.pop(k) for k, cfg_key in FIRST_SESSION_CAPS.items()
                            if k in self.overrides}
         self._done: list[dict[str, Any]] = []        # meta.json of each session that has ended
+        self._logs = "harness"                         # where the current session's dir is downloaded
         self._user = "root"
         self._context: AgentContext | None = None
         self._t0 = 0.0
@@ -175,6 +179,19 @@ class FreehandAgent(BaseAgent):
             cfg["memory_path"] = f"{self.root}.memory/" + ("events.db" if cfg["memory"] == "events" else "notes.md")
         return cfg.get("memory_path") if cfg.get("memory") else None
 
+    async def _download_memory(self, environment: BaseEnvironment, memory: str) -> None:
+        """The default memory folder is the adapter's own, so it comes back whole. A memory_path the user gave may sit
+        in the task's tree: then only the file comes back, with an event log's -wal and -shm files if there are any."""
+        target = self.logs_dir / "memory"
+        if str(Path(memory).parent) == f"{self.root}.memory":
+            await environment.download_dir(f"{self.root}.memory", target)
+            return
+        target.mkdir(parents=True, exist_ok=True)
+        for path in (memory, memory + "-wal", memory + "-shm"):
+            r = await environment.exec(f"test -f {shlex.quote(path)}")
+            if r.return_code == 0:
+                await environment.download_file(path, target / Path(path).name)
+
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         self._context = context
         self._t0 = time.time()
@@ -188,14 +205,15 @@ class FreehandAgent(BaseAgent):
                 session_cfg = {**cfg, **({k: _coerce(str(v), cfg[k]) for k, v in self.first_caps.items()}
                                          if n == 1 else {})}
                 self.root = root
-                await self._run_session(environment, session_cfg, part, "harness" if n == 1 else f"harness-{n}")
+                self._logs = "harness" if n == 1 else f"harness-{n}"
+                await self._run_session(environment, session_cfg, part, self._logs)
                 if len(parts) > 1:
                     log.info("freehand: session %d of %d ended", n, len(parts))
         finally:
             self.root = first
             if memory:
                 try:
-                    await environment.download_dir(str(Path(memory).parent), self.logs_dir / "memory")
+                    await self._download_memory(environment, memory)
                 except Exception:  # noqa: BLE001
                     log.warning("freehand: could not download the memory dir", exc_info=True)
 
@@ -282,7 +300,7 @@ class FreehandAgent(BaseAgent):
             setattr(ctx, field, sum(int(m.get(key) or 0) for m in metas))
         ctx.cost_usd = sum(float(m.get("cost_usd") or 0.0) for m in metas)
         ctx.metadata = {"harness": "freehand", "version": freehand.__version__, **{k: v for k, v in meta.items() if k not in ("t0",)},
-                        "run_elapsed_s": round(time.time() - self._t0, 1), "logs": str(self.logs_dir / "harness")}
+                        "run_elapsed_s": round(time.time() - self._t0, 1), "logs": str(self.logs_dir / self._logs)}
         if self._done:
             ctx.metadata["sessions"] = [{k: v for k, v in m.items() if k != "t0"} for m in metas]
         return meta

@@ -38,6 +38,9 @@ class LocalEnvironment:
     async def download_dir(self, source_dir, target_dir):
         shutil.copytree(source_dir, target_dir, dirs_exist_ok=True)
 
+    async def download_file(self, source_path, target_path):
+        shutil.copyfile(source_path, target_path)
+
 
 @pytest.fixture
 def adapter(monkeypatch):
@@ -58,8 +61,13 @@ def adapter(monkeypatch):
         monkeypatch.setitem(sys.modules, name, mod)
     monkeypatch.delitem(sys.modules, "freehand.integrations.harbor", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    import freehand.integrations
     from freehand.integrations import harbor
-    return harbor
+    yield harbor
+    # Built on the stand-ins: a later import must load the real adapter, so this one does not stay behind.
+    sys.modules.pop("freehand.integrations.harbor", None)
+    if getattr(freehand.integrations, "harbor", None) is harbor:
+        del freehand.integrations.harbor
 
 
 def run_trial(adapter, tmp_path, script, instruction, **kwargs):
@@ -83,6 +91,7 @@ def test_the_instruction_splits_into_sessions_on_the_marker_line(adapter):
     assert adapter.split_sessions(f"Part one.\n{m}\nPart two.\n  {m}  \n\n{m}\nPart three.") == \
         ["Part one.", "Part two.", "Part three."]
     assert adapter.split_sessions(f"see the {m} marker inline") == [f"see the {m} marker inline"]
+    assert adapter.split_sessions("line one\r\nline two\u2028same line\n") == ["line one\r\nline two\u2028same line"]
 
 
 def test_a_two_session_task_shares_the_container_and_the_event_log_and_caps_only_session_one(adapter, tmp_path):
@@ -122,3 +131,14 @@ def test_notes_written_in_session_one_reach_session_twos_first_message(adapter, 
     assert "make -j1" not in json.dumps(srv.requests[0]["input"])
     assert "make -j1" in json.dumps(srv.requests[2]["input"])
     assert (logs / "memory" / "notes.md").read_text() == "the build needs make -j1\n"
+
+
+def test_a_memory_path_in_the_task_tree_downloads_only_the_memory_file(adapter, tmp_path):
+    notes = tmp_path / "work" / "notes.md"
+    script = [[call("bash", 1, command="echo kept >> \"$FREEHAND_NOTES\"; echo other > other.txt")], [say("ok")],
+              [say("Done.")]]
+    _, ctx, logs = run_trial(adapter, tmp_path, script, f"One.\n{adapter.NEXT_SESSION}\nTwo.",
+                             memory="notes", memory_path=str(notes))
+    assert sorted(x.name for x in (logs / "memory").iterdir()) == ["notes.md"]
+    assert (logs / "memory" / "notes.md").read_text() == "kept\n"
+    assert ctx.metadata["logs"] == str(logs / "harness-2")
