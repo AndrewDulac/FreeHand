@@ -385,7 +385,10 @@ class Snapshots:
                 (Path(tmp) / name).write_bytes(data)
                 names.append(str(Path(tmp) / name))
             try:
-                out = subprocess.run([*GIT, "merge-file", "-p", *names], capture_output=True, timeout=TIMEOUT_S)
+                # cwd: git looks for a repository wherever it starts, even for merge-file, and fails in a folder it
+                # cannot use (a worktree whose link it cannot follow, a repository owned by someone else).
+                out = subprocess.run([*GIT, "merge-file", "-p", *names], capture_output=True, timeout=TIMEOUT_S,
+                                     cwd=tmp)
             except (OSError, subprocess.SubprocessError):
                 return None
         return out.stdout if out.returncode == 0 else None
