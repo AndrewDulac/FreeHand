@@ -383,7 +383,9 @@ def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tm
             proc.kill()
 
 
-def test_a_model_that_another_api_serves_is_picked_through_the_gateway(tmp_path, client, monkeypatch):
+def test_a_model_that_another_api_serves_is_picked_through_the_gateway_before_the_first_message(tmp_path, client,
+                                                                                                 monkeypatch):
+    # A session keeps one model (#3): the gateway's other API is picked before the first message, not switched to.
     from fake_providers import FakeAnthropic, text
     monkeypatch.setenv("GW_KEY", "k")
     gpt, claude = FakeResponses([[say("GPT here.")]]), FakeAnthropic([[text("Claude here.")]])
@@ -394,25 +396,28 @@ def test_a_model_that_another_api_serves_is_picked_through_the_gateway(tmp_path,
         session.set_trust(tmp_path, True)
         sid, seen = client.request("/api/sessions", {})[1]["id"], []
         client.events(sid, seen)
-        client.request(f"/api/sessions/{sid}/message", {"text": "hello"})
-        wait_until(lambda: any(e["type"] == "idle" for e in seen), what="the first turn")
         status, changed = client.request(f"/api/sessions/{sid}/config", {"key": "model", "value": "claude-opus-5-5"})
         assert status == 200 and changed["state"]["model"] == "claude-opus-5-5"
         assert changed["state"]["provider"] == "anthropic"
-        client.request(f"/api/sessions/{sid}/message", {"text": "your turn"})
-        wait_until(lambda: sum(e["type"] == "idle" for e in seen) == 2, what="the second turn")
+        client.request(f"/api/sessions/{sid}/message", {"text": "hello"})
+        wait_until(lambda: any(e["type"] == "idle" for e in seen), what="the first turn")
+        status, refused = client.request(f"/api/sessions/{sid}/config", {"key": "model", "value": "gpt-6-astra"})
+        assert status == 409 and "keeps one model" in refused["error"]
     finally:
         gpt.close()
         claude.close()
-    sent = json.dumps(claude.requests[0]["messages"])
-    assert claude.requests[0]["model"] == "claude-opus-5-5" and "GPT here." in sent
-    assert "was converted to the Anthropic Messages API format" in sent
+    assert not gpt.requests and claude.requests[0]["model"] == "claude-opus-5-5"
     saved = json.loads((session.sessions_dir() / sid / "config.json").read_text())
-    assert saved["provider"] == "anthropic" and saved["api_base"] == claude.url
+    assert saved["provider"] == "anthropic" and saved["api_base"] == claude.url and saved["model"] == "claude-opus-5-5"
 
+
+def test_a_brand_new_session_switches_api_cleanly_before_its_first_message(tmp_path, client, monkeypatch):
     # A brand-new session (e.g. opened on openai-chat for a Gemini model) switches cleanly to Anthropic before any
     # turn has happened: no empty transcript.json is written, no conversion note is queued, and the session stays out
     # of the sidebar until a message is sent.
+    from fake_providers import FakeAnthropic, text
+    monkeypatch.setenv("GW_KEY", "k")
+    session.set_trust(tmp_path, True)
     claude2 = FakeAnthropic([[text("Opus in a fresh session.")]])
     try:
         session.save_setting("gateway", {"api_base": "http://127.0.0.1:18765/v1", "api_key_env": "GW_KEY",
@@ -1010,15 +1015,12 @@ def test_a_stopped_turn_read_back_ends_when_it_was_stopped(tmp_path):
     assert events[-2]["status"] == "stopped"             # stopped by the person, not "no result"
 
 
-def test_a_model_and_effort_chosen_while_the_model_works_are_set_when_the_turn_ends(tmp_path, client, monkeypatch):
+def test_an_effort_chosen_while_the_model_works_is_set_when_the_turn_ends(tmp_path, client, monkeypatch):
     # The page used to send it, get "This waits until the model is done" and show nothing: the choice was lost.
-    from fake_providers import FakeAnthropic, text
-    monkeypatch.setenv("GW_KEY", "k")
-    gpt = FakeResponses([[call("bash", 1, command="sleep 2; echo step1")], [say("GPT done.")]])
-    claude = FakeAnthropic([[text("Claude here.")]])
+    # Another model is refused instead: a session keeps one model (#3).
+    gpt = FakeResponses([[call("bash", 1, command="sleep 2; echo step1")], [say("GPT done.")], [say("Again.")]])
     try:
-        session.save_setting("gateway", {"api_base": gpt.url + "/v1", "api_key_env": "GW_KEY",
-                                         "anthropic_api_base": claude.url})
+        session.save_setting("api_base", gpt.url + "/v1")
         session.save_setting("model", "gpt-6-astra")
         session.set_trust(tmp_path, True)
         sid, seen = client.request("/api/sessions", {})[1]["id"], []
@@ -1026,21 +1028,19 @@ def test_a_model_and_effort_chosen_while_the_model_works_are_set_when_the_turn_e
         client.events(sid, seen)
         client.request(at + "/message", {"text": "run it"})
         wait_until(lambda: any(e["type"] == "tool_start" for e in seen), what="the command to start")
-        status, mid = client.request(at + "/config", {"key": "model", "value": "claude-opus-5-5"})
-        assert status == 200 and mid["state"]["model"] == "gpt-6-astra"          # this turn stays on its model
+        status, refused = client.request(at + "/config", {"key": "model", "value": "claude-opus-5-5"})
+        assert status == 409 and "keeps one model" in refused["error"]
         status, mid = client.request(at + "/config", {"key": "reasoning_effort", "value": "low"})
-        assert mid["state"]["pending"] == {"model": "claude-opus-5-5", "reasoning_effort": "low"}
+        assert status == 200 and mid["state"]["pending"] == {"reasoning_effort": "low"}
         wait_until(lambda: any(e["type"] == "idle" for e in seen), what="the turn to end")
         idle = next(e for e in seen if e["type"] == "idle")
-        assert idle["state"]["model"] == "claude-opus-5-5" and idle["state"]["provider"] == "anthropic"
-        assert idle["state"]["reasoning_effort"] == "low" and idle["state"]["pending"] == {}
+        assert idle["state"]["model"] == "gpt-6-astra" and idle["state"]["reasoning_effort"] == "low"
+        assert idle["state"]["pending"] == {}
         client.request(at + "/message", {"text": "your turn"})
         wait_until(lambda: sum(e["type"] == "idle" for e in seen) == 2, what="the second turn")
     finally:
         gpt.close()
-        claude.close()
-    assert len(gpt.requests) == 2 and claude.requests[0]["model"] == "claude-opus-5-5"
-    assert "GPT done." in json.dumps(claude.requests[0]["messages"])
+    assert len(gpt.requests) == 3 and gpt.requests[2]["reasoning"]["effort"] == "low"
 
 
 def test_the_sidebar_search_finds_words_in_a_conversation_not_only_in_names(tmp_path):
