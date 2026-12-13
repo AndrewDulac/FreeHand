@@ -7,6 +7,7 @@ import json
 import pytest
 
 from freehand import cli, session, ui
+from freehand.runtime import providers
 from test_server import Client
 from test_workbench import create
 
@@ -132,6 +133,58 @@ def test_resuming_with_another_provider_converts_the_transcript(tmp_path, monkey
     assert "was converted to the Anthropic Messages API format" in sent
     saved = json.loads((d / "config.json").read_text())    # the next resume reads the transcript in its new format
     assert saved["provider"] == "anthropic" and saved["model"] == "claude-opus-5-5" and saved["api_base"] == claude.url
+
+
+def test_resuming_with_a_model_the_gateway_serves_on_another_api_converts_the_transcript(tmp_path, monkeypatch,
+                                                                                          capsys):
+    # What an agent started from bash types: only --model, and the gateway knows which API serves it.
+    from fake_providers import FakeAnthropic, text
+    from fakes import FakeResponses, say
+    monkeypatch.setenv("GW_KEY", "k")
+    gpt, claude = FakeResponses([[say("GPT here.")]]), FakeAnthropic([[text("Claude here.")]])
+    try:
+        session.save_setting("gateway", {"api_base": gpt.url + "/v1", "api_key_env": "GW_KEY",
+                                         "anthropic_api_base": claude.url})
+        session.save_setting("model", "gpt-6-astra")
+        monkeypatch.chdir(tmp_path)
+        assert cli.main(["-p", "first task", "--json"]) == 0
+        d = session.find(json.loads(capsys.readouterr().out.splitlines()[0])["id"])
+        assert cli.main(["--resume", d.name, "-p", "your turn", "--json", "--model", "claude-opus-5-5"]) == 0
+        second = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    finally:
+        gpt.close()
+        claude.close()
+    assert second[-1]["summary"] == "Claude here." and len(gpt.requests) == 1
+    assert claude.requests[0]["model"] == "claude-opus-5-5"
+    assert "GPT here." in json.dumps(claude.requests[0]["messages"])
+    saved = json.loads((d / "config.json").read_text())
+    assert saved["provider"] == "anthropic" and saved["api_base"] == claude.url
+
+
+def test_a_resume_does_not_switch_a_session_another_process_is_running(tmp_path):
+    from freehand.runtime.agent import Agent, SessionBusy
+    d = session.create(tmp_path, interactive=False)
+    agent, other = Agent(d), Agent(d)
+    agent.start()
+    other.start()
+    before = (d / "config.json").read_text()
+    with other._session_lock():                            # another process in the middle of a turn
+        with pytest.raises(SessionBusy):
+            ui.resume_with(agent, {"model": "big-model", "provider": "anthropic"})
+    assert (d / "config.json").read_text() == before and agent.provider.name == other.provider.name
+
+
+def test_a_terminal_resume_onto_an_api_without_credentials_offers_the_sign_in(tmp_path, monkeypatch):
+    import io
+
+    from rich.console import Console
+    monkeypatch.delenv("NO_SUCH_KEY", raising=False)
+    d = session.create(tmp_path, interactive=True)
+    app = ui.Interactive(d, tmp_path, first="go on", console=Console(file=io.StringIO(), force_terminal=False))
+    app.setup_due, app.first = False, "go on"             # as if the session's own API were signed in
+    app.resume_with({"provider": "anthropic", "model": "claude-opus-5-5", "api_key_env": "NO_SUCH_KEY"})
+    assert app.agent.provider.name == "anthropic" and app.agent.cfg["api_base"] == providers.get("anthropic").api_base
+    assert app.setup_due and app.first is None and app.prefill == "go on"
 
 
 def test_the_browser_switches_models_after_the_session_has_begun(tmp_path):

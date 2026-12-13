@@ -1347,6 +1347,17 @@ class Interactive:
         self.snap_warned = False
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
 
+    def resume_with(self, overrides: dict[str, Any]) -> None:
+        """The settings given with a resumed session, applied before anything is sent (see resume_with). Raises as
+        it does."""
+        resume_with(self.agent, overrides)
+        self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
+        # __init__ looked at the credentials of the API the session was on; a switch may need others
+        if not self.setup_due and session.credentials_problem(self.agent.cfg) is not None:
+            self.setup_due = True
+            if self.first:
+                self.prefill, self.first = self.first, None
+
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "delivered":
             with self.queue_lock:
@@ -3310,16 +3321,29 @@ def resume_with(agent: Agent, overrides: dict[str, Any]) -> None:
     as /model does: to an API other than its own, named by --provider or reached through the gateway, the transcript
     is converted (switch_api). They are written to the session's config.json, which has to name the API its
     transcript is now in, and do not become the defaults of new sessions. Raises ValueError when the transcript
-    cannot move to that API."""
+    cannot move to that API, and SessionBusy while another Freehand process runs a turn of this session."""
     if not overrides:
         return
+    # Unlocked, these saves could land inside another process's turn and replace what that turn had written.
+    with agent._session_lock():
+        agent.sync()
+        _switch(agent, overrides)
+
+
+def _switch(agent: Agent, overrides: dict[str, Any]) -> None:
     changes = dict(overrides)
-    model = str(changes.get("model") or agent.cfg.get("model"))
     gw = agent.cfg.get("gateway")
-    if "model" in changes and "provider" not in changes and gw:
-        route = session.gateway_route(model, gw)
+    if changes.get("provider") and changes["provider"] != agent.provider.name:
+        # Another API named outright: its address, key and default model as a session started with these flags
+        # would get them, not the old API's (an Anthropic request sent to OpenAI's address).
+        fresh = session.new_config(Path(str(agent.cfg.get("workdir") or ".")), interactive=False, overrides=changes)
+        keys = session.PROVIDER_SETTINGS + ("provider", "reasoning_effort", "gateway", "model_defaults")
+        changes = {k: fresh.get(k) for k in keys}
+    elif "model" in changes and "provider" not in changes and gw:
+        route = session.gateway_route(str(changes["model"]), gw)
         if route["provider"] != agent.provider.name:
             changes = {**route, **changes}
+    model = str(changes.get("model") or agent.cfg.get("model"))
     if "model" in changes and model != agent.cfg.get("model"):  # its own window and efforts; what was given wins
         changes = {**session.model_changes({**agent.cfg, **changes}, model), **changes}
     provider = changes.get("provider")
@@ -3372,7 +3396,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             agent.start()
             try:
                 resume_with(agent, overrides or {})
-            except ValueError as exc:
+            except (ValueError, SessionBusy) as exc:
                 problem: str | None = str(exc)
             else:
                 problem = session.credentials_problem(agent.cfg)

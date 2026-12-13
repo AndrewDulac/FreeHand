@@ -699,11 +699,10 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
     app = ui.Interactive(d, cwd, first=getattr(args, "first", None), overrides=overrides)
     if resumed:                                      # the model and API flags switch it, as /model does
         try:
-            ui.resume_with(app.agent, overrides)
-        except ValueError as exc:
+            app.resume_with(overrides)
+        except (ValueError, ui.SessionBusy) as exc:
             print(exc, file=sys.stderr)
             return 2
-        app.renderer.server = ui.urlparse_host(app.agent.cfg.get("api_base"))
     return app.run()
 
 
