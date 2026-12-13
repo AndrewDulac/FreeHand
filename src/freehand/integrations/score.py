@@ -34,7 +34,7 @@ from typing import Any, Iterable
 
 READERS = {"cat", "head", "tail", "less", "more", "nl", "bat"}
 TRIMS = {"transcript_edit": "model", "compaction": "harness"}
-SEGMENT = re.compile(r"&&|\|\||[;|\n]")
+SEGMENT = re.compile(r"&&|\|\||(?<![>&])&(?!>)|[;|\n]")
 
 
 @dataclass
@@ -132,20 +132,30 @@ def _norm(path: str) -> str:
     return posixpath.normpath(path)
 
 
+def without_heredocs(command: str) -> str:
+    """The command with each heredoc's text left out: it is data, and the lines after its end marker are commands."""
+    kept, ends = [], []
+    for line in command.split("\n"):
+        if ends:
+            if line.strip() == ends[0]:
+                ends.pop(0)
+            continue
+        kept.append(line)
+        ends = re.findall(r"<<-?\s*['\"]?([A-Za-z0-9_]+)['\"]?", line)
+    return "\n".join(kept)
+
+
 def reads_and_writes(command: str) -> tuple[set[str], set[str]]:
     """The files a command line reads with a pager-like tool, and the files it visibly writes."""
     reads: set[str] = set()
     writes: set[str] = set()
-    body = command
-    if "<<" in command:                                  # a heredoc's text is data, not commands
-        head, _, tail = command.partition("<<")
-        body = head + "<<" + tail.split("\n", 1)[0]
-    for m in re.finditer(r"(?<![0-9&<])>>?\s*([^\s;&|<>]+)", body):
+    body = without_heredocs(command)
+    for m in re.finditer(r"(?<![0-9<])>>?\s*([^\s;&|<>]+)", body):
         if not m.group(1).startswith("&") and m.group(1) != "/dev/null":
             writes.add(_norm(m.group(1).strip("'\"")))
     body = re.sub(r"<<-?\s*\S+", " ", body)
     for segment in SEGMENT.split(body):
-        words = _words(re.sub(r"\d*>>?\s*\S+", " ", segment))
+        words = _words(re.sub(r"[0-9&]*>>?\s*\S+", " ", segment))
         if not words:
             continue
         tool, rest = posixpath.basename(words[0]), words[1:]
@@ -212,10 +222,10 @@ def forgetting(rows: Iterable[dict[str, Any]], steps: list[dict[str, str]] | Non
 
 
 def trial_dirs(root: Path) -> list[Path]:
-    """Every trial under *root*: a folder whose agent/harness holds a journal. harness-2 and later (multi-session
-    tasks, #9) are not part of this benchmark and are left out."""
+    """Every trial under *root*: a folder whose agent/harness holds a journal. A trial that ran as several sessions
+    (agent/harness-2, #9) is left out: its reward belongs to all its sessions, and this benchmark has one."""
     found = {j.parents[3] for j in root.rglob("agent/harness/log/journal.jsonl")}
-    return sorted(found)
+    return sorted(t for t in found if not (t / "agent" / "harness-2").exists())
 
 
 def score_trial(trial: Path, steps: dict[str, list[dict[str, str]]] | None = None) -> Trial:

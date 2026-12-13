@@ -86,6 +86,15 @@ def test_what_counts_as_reading_and_writing_a_file():
     assert score.reads_and_writes("ls -la 2>&1 > /dev/null; grep -n x a.py") == (set(), set())
     assert score.reads_and_writes("python3 - <<'PY'\nopen('x.txt', 'w').write('a > b')\nPY") == (set(), set())
     assert score.reads_and_writes("mv old.txt new.txt") == (set(), {"old.txt", "new.txt"})
+    assert score.reads_and_writes("cat a.py & cat b.py 2>&1 &> log") == ({"a.py", "b.py"}, {"log"})
+
+
+def test_commands_after_a_heredoc_end_marker_still_count():
+    assert score.reads_and_writes("cat > a.py <<'EOF'\nx > y.txt\ncat z.py\nEOF\ncat b.py > c.py") == \
+        ({"b.py"}, {"a.py", "c.py"})
+    assert score.reads_and_writes("cat <<-END | sh\n\tcat q.py\n\tEND\nhead w.py") == ({"w.py"}, set())
+    f = score.forgetting([*run("cat c.py"), TRIM, *run("cat > a.py <<'EOF'\nx\nEOF\necho y > c.py"), *run("cat c.py")])
+    assert f["rereads_after_trim"] == 0
 
 
 def test_a_step_is_redone_when_its_command_succeeds_again():
@@ -103,6 +112,8 @@ def test_trials_are_grouped_by_setting_and_arm(tmp_path):
     fake_trial(tmp_path, "t1__c", run("ls"), cfg={"memory": "events"},
                result={"task_name": "t1", "verifier_result": {"rewards": {"reward": 1.0}}})
     fake_trial(tmp_path, "t1__d", run("ls"), cfg={"memory": "events", "context_window": 40000})   # no reward
+    two = fake_trial(tmp_path, "t1__e", run("ls"), reward=1)                    # two sessions: not this benchmark
+    shutil.copytree(two / "agent" / "harness", two / "agent" / "harness-2")
     rows = score.summarize([score.score_trial(t) for t in score.trial_dirs(tmp_path / "jobs")])
     by = {(r["setting"], r["arm"]): r for r in rows}
     base = by[("full window", "baseline")]
