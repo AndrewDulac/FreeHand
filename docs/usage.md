@@ -281,7 +281,9 @@ not start (no credentials, no task) and 130 when interrupted.
 
 - `-p -` reads the task from standard input. Standard input is read only when asked for like this.
 - `-c -p TASK` sends TASK as the next message of the most recent session in this directory, and
-  `--resume ID -p TASK` of a given one. The session keeps its provider; `--model` and `--effort` apply to this run.
+  `--resume ID -p TASK` of a given one. `--model`, `--effort`, `--profile` and the provider flags switch the session
+  to them, as `/model` does, and it keeps them: another provider's transcript is converted, leaving earlier
+  reasoning out.
 - Nobody is asked whether to trust the folder, so a folder you have not trusted runs without its `AGENTS.md` and
   project skills, and stderr says so when it has them.
 - A task or message that is a slash command of the kind that is a message (your own, a trusted project's, a

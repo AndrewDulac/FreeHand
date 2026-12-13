@@ -67,7 +67,7 @@ COMMAND_GROUPS = [
         "/quit": "leave (Ctrl-D also works)",
     }),
     ("Model", {
-        "/model": "pick this session's model, before its first message",
+        "/model": "switch the model",
         "/effort": "reasoning effort, among those the model takes",
         "/usage": "this session's tokens and cost (and your ChatGPT plan's page)",
     }),
@@ -2398,8 +2398,6 @@ class Interactive:
             self.undo()
         elif cmd == "/help":
             self.help()
-        elif cmd == "/model" and self.agent.items:
-            self.say(f"A session keeps one model ({self.agent.cfg['model']}); /new starts one with another.", "dim")
         elif cmd == "/model":
             if not arg:
                 models = self.models()
@@ -2431,6 +2429,7 @@ class Interactive:
             gw = self.agent.cfg.get("gateway")
             route = session.gateway_route(arg, gw) if arg and gw else None
             if route and route["provider"] != self.agent.provider.name:
+                had_items = bool(self.agent.items)
                 try:                                     # e.g. GPT -> Claude: the transcript changes format
                     self.agent.switch_api(arg, **route)
                 except ValueError as exc:
@@ -2439,6 +2438,9 @@ class Interactive:
                 else:
                     for k, v in route.items():
                         self.set_session_config(k, v)
+                    if had_items:
+                        self.say(f"Switched to the {providers.FORMAT_NAMES[route['provider']]} API; the transcript "
+                                 "was converted and earlier reasoning left out.", "dim")
             if arg:
                 effort = self.agent.cfg.get("reasoning_effort")
                 self.set_config("model", arg)
@@ -3303,10 +3305,38 @@ class JsonEvents:
 JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an event changes its meaning or loses a field
 
 
+def resume_with(agent: Agent, overrides: dict[str, Any]) -> None:
+    """Switch a resumed session to the settings given with it (--model, --effort, --profile and the provider flags),
+    as /model does: to an API other than its own, named by --provider or reached through the gateway, the transcript
+    is converted (switch_api). They are written to the session's config.json, which has to name the API its
+    transcript is now in, and do not become the defaults of new sessions. Raises ValueError when the transcript
+    cannot move to that API."""
+    if not overrides:
+        return
+    changes = dict(overrides)
+    model = str(changes.get("model") or agent.cfg.get("model"))
+    gw = agent.cfg.get("gateway")
+    if "model" in changes and "provider" not in changes and gw:
+        route = session.gateway_route(model, gw)
+        if route["provider"] != agent.provider.name:
+            changes = {**route, **changes}
+    if "model" in changes and model != agent.cfg.get("model"):  # its own window and efforts; what was given wins
+        changes = {**session.model_changes({**agent.cfg, **changes}, model), **changes}
+    provider = changes.get("provider")
+    if provider and provider != agent.provider.name:
+        agent.switch_api(model, provider, **{k: v for k, v in changes.items() if k not in ("model", "provider")})
+    agent.cfg.update(changes)
+    path = agent.h / "config.json"
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    cfg.update(changes)
+    session._atomic_write_json(path, cfg)
+
+
 def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, message: str | None = None,
                  overrides: dict[str, Any] | None = None) -> tuple[int, str]:
     """Run a session without the interface. A new one works on its task.md; with *message* an earlier one gets that
-    as its next message (*overrides*: the model and effort for this run) and ends when the model replies."""
+    as its next message (*overrides*: the settings it switches to first, see resume_with) and ends when the model
+    replies."""
     agent = Agent(session_dir)
     agent.log_to_stderr = False
     # Agent.__init__ keeps DEFAULT_CONFIG["workdir"] ("/app") until start()/run() reads config.json.
@@ -3340,8 +3370,12 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             status, summary = str(agent.meta["status"]), agent.meta.get("finish_summary")
         else:
             agent.start()
-            agent.cfg.update(overrides or {})
-            problem = session.credentials_problem(agent.cfg)
+            try:
+                resume_with(agent, overrides or {})
+            except ValueError as exc:
+                problem: str | None = str(exc)
+            else:
+                problem = session.credentials_problem(agent.cfg)
             if problem:
                 console.print(Text(problem))
                 if json_out is not None:

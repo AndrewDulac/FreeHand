@@ -183,7 +183,7 @@ def read_settings() -> dict[str, Any]:
     return data
 
 
-# What a profile may set: the model and how it is reached, and its thinking level. Fixed when a session starts.
+# What a profile may set: the model and how it is reached, and its thinking level.
 PROFILE_KEYS = ("model", "reasoning_effort", "provider", "api_base", "api_key_env", "request_extra", "context_window",
                 "max_output_tokens", "service_tier")
 
