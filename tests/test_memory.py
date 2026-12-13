@@ -183,3 +183,63 @@ def test_a_worktree_session_shares_its_projects_memory(tmp_path, monkeypatch):
     assert cfg["memory"] == "events" and cfg["memory_path"] == str(session.memory_path(repo, "events"))
     plain = session.create(repo, interactive=True)
     assert json.loads((plain / "config.json").read_text())["memory_path"] == cfg["memory_path"]
+
+
+def test_a_session_started_from_anothers_command_records_it_as_parent(tmp_path, monkeypatch):
+    db = tmp_path / "project.db"
+    h, _ = run(tmp_path, "one", [[call("bash", 1, command="echo $FREEHAND_SESSION_ID")], [say("ok")]],
+               memory="events", memory_path=str(db))
+    first = outputs(h)[0].splitlines()[0]
+    monkeypatch.setenv("FREEHAND_SESSION_ID", first)      # as a command of session one would pass it on
+    run(tmp_path, "two", [[say("ok")]], memory="events", memory_path=str(db))
+    with sqlite3.connect(str(db)) as c:
+        parents = dict(c.execute("SELECT session, parent FROM events GROUP BY session"))
+    assert parents.pop(first) is None and list(parents.values()) == [first]
+
+
+def test_a_background_jobs_output_goes_into_the_event_log_when_it_ends(tmp_path):
+    import time
+    db = tmp_path / "project.db"
+    run(tmp_path, "a", [[call("bash", 1, command="echo bg-out", background=True)], [say("ok")]],
+        memory="events", memory_path=str(db))
+    end = time.time() + 10
+    while time.time() < end and not [d for _, _, k, d in rows(db) if k == "job_exit"]:
+        time.sleep(0.05)
+    job = next(d for _, _, k, d in rows(db) if k == "job_exit")
+    assert job["exit_code"] == 0 and job["text"] == "bg-out\n\n[exit 0]\n"
+
+
+def test_a_resumed_session_keeps_the_parent_it_started_with(tmp_path, monkeypatch):
+    db = tmp_path / "project.db"
+    h = make_session(tmp_path / "s", "http://127.0.0.1:9", memory="events", memory_path=str(db))
+    monkeypatch.setenv("FREEHAND_SESSION_ID", "first-parent")
+    mod = load_runtime(h)
+    a = mod.Agent(h)
+    a.start()
+    a.save_meta()
+    monkeypatch.delenv("FREEHAND_SESSION_ID")              # resumed from a plain terminal
+    mod.Agent(h).start()
+    with sqlite3.connect(str(db)) as c:
+        assert [r[0] for r in c.execute("SELECT parent FROM events WHERE kind = 'session_start'")] == \
+            ["first-parent", "first-parent"]
+
+
+def test_a_session_without_the_event_log_does_not_pass_on_an_inherited_id(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEHAND_SESSION_ID", "grandparent")
+    h, _ = run(tmp_path, "a", [[call("bash", 1, command="echo \"[${FREEHAND_SESSION_ID-unset}]\"")], [say("ok")]],
+               memory="notes", memory_path=str(tmp_path / "notes.md"))
+    assert outputs(h)[0].startswith("[unset]\n")
+
+
+def test_a_large_job_log_goes_into_the_event_log_capped_like_a_commands_output(tmp_path):
+    import time
+    db = tmp_path / "project.db"
+    big = "head -c 5000000 /dev/zero | tr '\\0' a"
+    run(tmp_path, "a", [[call("bash", 1, command=big, background=True)], [say("ok")]],
+        memory="events", memory_path=str(db))
+    end = time.time() + 20
+    while time.time() < end and not [d for _, _, k, d in rows(db) if k == "job_exit"]:
+        time.sleep(0.1)
+    text = next(d for _, _, k, d in rows(db) if k == "job_exit")["text"]
+    assert len(text) < 4_100_000 and "bytes omitted here; full output: " in text
+    assert text.startswith("a" * 1000) and text.endswith("\n[exit 0]\n")
