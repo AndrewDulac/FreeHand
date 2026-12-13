@@ -411,6 +411,37 @@ def test_a_model_that_another_api_serves_is_picked_through_the_gateway_before_th
     assert saved["provider"] == "anthropic" and saved["api_base"] == claude.url and saved["model"] == "claude-opus-5-5"
 
 
+def test_a_brand_new_session_switches_api_cleanly_before_its_first_message(tmp_path, client, monkeypatch):
+    # A brand-new session (e.g. opened on openai-chat for a Gemini model) switches cleanly to Anthropic before any
+    # turn has happened: no empty transcript.json is written, no conversion note is queued, and the session stays out
+    # of the sidebar until a message is sent.
+    from fake_providers import FakeAnthropic, text
+    monkeypatch.setenv("GW_KEY", "k")
+    session.set_trust(tmp_path, True)
+    claude2 = FakeAnthropic([[text("Opus in a fresh session.")]])
+    try:
+        session.save_setting("gateway", {"api_base": "http://127.0.0.1:18765/v1", "api_key_env": "GW_KEY",
+                                         "anthropic_api_base": claude2.url, "accounts": {"gw-": "acct"}})
+        session.save_setting("model", "gw-gemini-4-carbon")
+        fresh_id, fresh_seen = client.request("/api/sessions", {})[1]["id"], []
+        fresh_dir = session.sessions_dir() / fresh_id
+        assert json.loads((fresh_dir / "config.json").read_text())["provider"] == "openai-chat"
+        status, changed = client.request(f"/api/sessions/{fresh_id}/config",
+                                         {"key": "model", "value": "my-gateway-claude-opus-5-5"})
+        assert status == 200 and changed["state"]["provider"] == "anthropic"
+        assert not (fresh_dir / "transcript.json").exists()
+        assert fresh_id not in [x["id"] for x in client.request("/api/state")[1]["sessions"]]
+        client.events(fresh_id, fresh_seen)
+        client.request(f"/api/sessions/{fresh_id}/message", {"text": "first question"})
+        wait_until(lambda: any(e["type"] == "idle" for e in fresh_seen), what="the fresh session turn")
+    finally:
+        claude2.close()
+    first_req = claude2.requests[0]
+    assert first_req["model"] == "my-gateway-claude-opus-5-5"
+    assert "add it as an image block to" in first_req["system"]
+    assert "was converted to" not in json.dumps(first_req["messages"])
+
+
 def test_what_a_turn_changed_is_shown_undone_and_rewound(project):
     cwd = project.hub.cwd
     srv = FakeResponses([[call("bash", 1, command="echo one > a.txt; echo started; sleep 1.2; echo finished")],
