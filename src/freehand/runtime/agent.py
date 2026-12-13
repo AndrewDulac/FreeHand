@@ -721,6 +721,20 @@ def plan_signs(cfg: dict[str, Any]) -> bool:
     return _auth.Store().has_login()
 
 
+def read_output(path: Path, cap: int = 4_000_000) -> str:
+    """A command's output file as text: whole up to *cap* bytes, otherwise its first and last cap/2 bytes around a note
+    that names the file."""
+    size = path.stat().st_size
+    with open(path, "rb") as f:
+        if size <= cap:
+            raw = f.read()
+        else:
+            raw = f.read(cap // 2) + f"\n…[{size - cap} bytes omitted here; full output: {path}]…\n".encode()
+            f.seek(size - cap // 2)
+            raw += f.read()
+    return raw.decode("utf-8", errors="replace")
+
+
 class Agent:
     # Session metadata can retain an older version after an upgrade.
     user_agent = f"freehand/{VERSION}"
@@ -934,8 +948,10 @@ class Agent:
         if kind == "events" and path:
             try:
                 # A session started by another one's command inherits its $FREEHAND_SESSION_ID: that is the parent.
-                parent = os.environ.get("FREEHAND_SESSION_ID") or None
-                self.events = _memory.EventLog(path, self.meta["session_id"], parent)
+                # It is kept from the first start, so a resume from elsewhere does not change it.
+                if "parent_session_id" not in self.meta:
+                    self.meta["parent_session_id"] = os.environ.get("FREEHAND_SESSION_ID") or None
+                self.events = _memory.EventLog(path, self.meta["session_id"], self.meta["parent_session_id"])
             except Exception as exc:  # noqa: BLE001
                 self.log(f"event log {path} could not be opened ({exc.__class__.__name__}: {exc}); no events are kept")
         elif kind == "notes" and path:
@@ -1579,8 +1595,10 @@ class Agent:
         if self.cfg.get("memory") == "events" and self.cfg.get("memory_path"):
             env["FREEHAND_EVENTS"] = str(self.cfg["memory_path"])
             env["FREEHAND_SESSION_ID"] = str(self.meta["session_id"])
-        elif self.cfg.get("memory") == "notes" and self.cfg.get("memory_path"):
-            env["FREEHAND_NOTES"] = str(self.cfg["memory_path"])
+        else:
+            env.pop("FREEHAND_SESSION_ID", None)
+            if self.cfg.get("memory") == "notes" and self.cfg.get("memory_path"):
+                env["FREEHAND_NOTES"] = str(self.cfg["memory_path"])
         if self.pre_bash_hook:
             blocked = self.pre_bash_hook(cmd)
             if blocked:
@@ -1633,15 +1651,7 @@ class Agent:
                 self.post_bash_hook(cmd, rc, dur)
             except Exception:  # noqa: BLE001
                 pass
-        size = outfile.stat().st_size
-        with open(outfile, "rb") as f:
-            if size <= 4_000_000:
-                raw = f.read()
-            else:
-                raw = f.read(2_000_000) + f"\n…[{size - 4_000_000} bytes omitted here; full output: {outfile}]…\n".encode()
-                f.seek(size - 2_000_000)
-                raw += f.read()
-        text = raw.decode("utf-8", errors="replace")
+        text = read_output(outfile)
         prefix = f"$ {cmd}\n"
         text = text[len(prefix):] if text.startswith(prefix) else text
         self.meta["bash_calls"] += 1
@@ -1674,7 +1684,7 @@ class Agent:
     def _reap_job(self, p: subprocess.Popen, name: str | None, log: Path) -> None:
         rc = p.wait()                          # also reaps it: no zombie for the rest of the session
         try:                                   # the event log keeps every command's full output, a job's included
-            text = log.read_text(encoding="utf-8", errors="replace")
+            text = read_output(log)
         except OSError:
             text = None
         self.journal("job_exit", event_extra={"text": text} if text is not None else None, pid=p.pid, exit_code=rc,
