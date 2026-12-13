@@ -44,6 +44,7 @@ replaced by defaults and never written over.
 | `mcp_servers` | `{"<name>": {...}}` | none | MCP servers, written by `freehand mcp add`: see [MCP servers](usage.md#mcp-servers) |
 | `profiles` | `{"<name>": {"model": ..., "reasoning_effort": ..., "description": ...}}` | none | named model settings (also `provider`, `api_base`, `api_key_env`, `request_extra`, `context_window`, `max_output_tokens`, `service_tier`) for `freehand --profile NAME`; listed in a session's first message so the model can start a copy of itself with one. A profile sets the model a session starts with; `/model` and a resume with `--profile` switch it later |
 | `memory` | `null`, `notes`, `events` | `null` | memory across sessions of a project, kept in `~/.freehand/memory/`: a notes file the model may write, given back at the start of each new session, or an append-only SQLite log of every event that the model may query. Each adds one sentence to the prompt |
+| `journal_prompt` | boolean | `true` | add one sentence to the prompt naming the session's `log/journal.jsonl` and `log/outputs/`, so the model can look back at what it removed from its context |
 
 `model`, `api_base`, `api_key_env`, `auth`, `request_extra` and `service_tier` belong to the `provider` in the same
 file; a session started with another `--provider` does not take them.
