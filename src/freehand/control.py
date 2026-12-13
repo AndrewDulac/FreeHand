@@ -1118,6 +1118,9 @@ class Controller:
                 raise ControlError(str(exc)) from None
         elif key not in ("model", "reasoning_effort") or not isinstance(value, str) or not value:
             raise ControlError(f"{key} cannot be set here.")
+        if key == "model" and self.agent.items and value != self.agent.cfg.get("model"):
+            raise ControlError(f"A session keeps one model ({self.agent.cfg.get('model')}); start a new session to use "
+                               f"{value}.")
         with self.lock:
             if self.busy:
                 self.pending[key] = value

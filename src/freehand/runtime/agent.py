@@ -56,6 +56,7 @@ try:                                   # imported as freehand.runtime.agent
     from . import compaction as _compaction
     from . import progress as _progress
     from . import shellenv as _shellenv
+    from . import shells as _shells
     from . import memory as _memory
     from . import calltrace as _trace
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
@@ -65,6 +66,7 @@ except ImportError:                    # run as a script (container mode): its o
     import compaction as _compaction  # noqa: E402
     import progress as _progress  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
+    import shells as _shells  # noqa: E402
     import memory as _memory  # noqa: E402
     import calltrace as _trace  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
@@ -316,6 +318,13 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
             "properties": {
                 "command": {"type": "string"},
                 "timeout_s": {"type": "integer", "description": "seconds before the command is killed"},
+                "shell": {"type": "string", "description": (
+                    "optional name of a persistent shell: commands with the same name share its directory, "
+                    "variables, functions and history, kept in shells/NAME/ of the session; a new name starts one "
+                    "in the workdir. Omit it for a fresh shell per command.")},
+                "background": {"type": "boolean", "description": (
+                    "start the command detached and return its PID and log file at once; it keeps running past "
+                    "timeout_s.")},
             },
             "required": ["command"],
             "additionalProperties": False,
@@ -387,6 +396,11 @@ def invalid_arguments(name: str | None, args: Any) -> str | None:
     t = args.get("timeout_s") if name == "bash" else None
     if t is not None and not (isinstance(t, (int, float)) or (isinstance(t, str) and t.strip().isdigit())):
         return "bash: timeout_s must be a number of seconds; nothing was run"
+    if name == "bash" and args.get("shell") is not None and not _shells.valid(args.get("shell")):
+        return ("bash: shell must be a name of letters, digits, '.', '_' or '-' (at most 64, starting with a "
+                f"letter or digit), got {json.dumps(args.get('shell'))[:100]}; nothing was run")
+    if name == "bash" and args.get("background") not in (None, True, False):
+        return "bash: background must be true or false; nothing was run"
     return None
 
 
@@ -1569,12 +1583,17 @@ class Agent:
             blocked = self.pre_bash_hook(cmd)
             if blocked:
                 return f"bash: blocked by hook: {blocked}"
-        t1 = now()
+        name = args.get("shell")
+        if name is not None and not _shells.valid(name):
+            return f"bash: invalid shell name {json.dumps(name)[:100]}; the command was not run"
         shell = shutil.which("bash") or shutil.which("sh") or "bash"
+        if args.get("background") is True:
+            return self.start_job(cmd, name, cwd, env, shell)
+        t1 = now()
         with open(outfile, "wb") as f:
             f.write(f"$ {cmd}\n".encode())
             f.flush()
-            argv = [shell, "-lc", cmd]
+            argv = [shell, "-lc", _shells.script(self.h, name, cmd, cwd) if name else cmd]
             p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
                                  stdin=subprocess.DEVNULL, start_new_session=True, env=env)
             with self._cancel_lock:
@@ -1625,10 +1644,34 @@ class Agent:
         text = text[len(prefix):] if text.startswith(prefix) else text
         self.meta["bash_calls"] += 1
         self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1),
-                     chars=len(text), output=str(outfile), event_extra={"text": text})
+                     chars=len(text), output=str(outfile), event_extra={"text": text},
+                     **({"shell": name} if name else {}))
         shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
-        tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
+        if killed:
+            kept = f"; shell {name} kept its state from before" if name else ""
+            tail = f"[killed after {timeout}s timeout{kept}]"
+        elif name:
+            tail = f"[exit {rc}, {dur:.1f}s, shell {name}, {_shells.cwd(self.h, name) or cwd}]"
+        else:
+            tail = f"[exit {rc}, {dur:.1f}s]"
         return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
+
+    def start_job(self, cmd: str, name: str | None, cwd: str, env: dict[str, str], shell: str) -> str:
+        """background: true. The job gets its own session (process group), so no timeout or cancel of a later command
+        reaches it; its output goes to a log under the session, which ends with the exit code."""
+        log = _shells.next_log(self.h, name)
+        script = _shells.background_script(self.h, name, cmd, cwd)
+        with open(log, "wb") as f:
+            p = subprocess.Popen([shell, "-lc", script], cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
+                                 stdin=subprocess.DEVNULL, start_new_session=True, env=env)
+        self.meta["bash_calls"] += 1
+        self.journal("job_start", pid=p.pid, log=str(log), **({"shell": name} if name else {}))
+        threading.Thread(target=self._reap_job, args=(p, name, log), daemon=True).start()
+        return f"[started in the background: pid {p.pid}, log {log}; stop it with kill -- -{p.pid}]"
+
+    def _reap_job(self, p: subprocess.Popen, name: str | None, log: Path) -> None:
+        rc = p.wait()                          # also reaps it: no zombie for the rest of the session
+        self.journal("job_exit", pid=p.pid, exit_code=rc, log=str(log), **({"shell": name} if name else {}))
 
     @contextlib.contextmanager
     def _session_lock(self) -> Iterator[None]:
