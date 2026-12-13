@@ -67,7 +67,7 @@ COMMAND_GROUPS = [
         "/quit": "leave (Ctrl-D also works)",
     }),
     ("Model", {
-        "/model": "switch the model",
+        "/model": "pick this session's model, before its first message",
         "/effort": "reasoning effort, among those the model takes",
         "/usage": "this session's tokens and cost (and your ChatGPT plan's page)",
     }),
@@ -2398,6 +2398,8 @@ class Interactive:
             self.undo()
         elif cmd == "/help":
             self.help()
+        elif cmd == "/model" and self.agent.items:
+            self.say(f"A session keeps one model ({self.agent.cfg['model']}); /new starts one with another.", "dim")
         elif cmd == "/model":
             if not arg:
                 models = self.models()
@@ -2429,7 +2431,6 @@ class Interactive:
             gw = self.agent.cfg.get("gateway")
             route = session.gateway_route(arg, gw) if arg and gw else None
             if route and route["provider"] != self.agent.provider.name:
-                had_items = bool(self.agent.items)
                 try:                                     # e.g. GPT -> Claude: the transcript changes format
                     self.agent.switch_api(arg, **route)
                 except ValueError as exc:
@@ -2438,9 +2439,6 @@ class Interactive:
                 else:
                     for k, v in route.items():
                         self.set_session_config(k, v)
-                    if had_items:
-                        self.say(f"Switched to the {providers.FORMAT_NAMES[route['provider']]} API; the transcript "
-                                 "was converted and earlier reasoning left out.", "dim")
             if arg:
                 effort = self.agent.cfg.get("reasoning_effort")
                 self.set_config("model", arg)
