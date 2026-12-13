@@ -34,6 +34,7 @@ from typing import Any, Iterable
 
 READERS = {"cat", "head", "tail", "less", "more", "nl", "bat"}
 TRIMS = {"transcript_edit": "model", "compaction": "harness"}
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*['\"]?([A-Za-z_][A-Za-z0-9_.\-]*)['\"]?")   # not <<< or a shift by a number
 SEGMENT = re.compile(r"&&|\|\||(?<![>&])&(?!>)|[;|\n]")
 
 
@@ -134,14 +135,16 @@ def _norm(path: str) -> str:
 
 def without_heredocs(command: str) -> str:
     """The command with each heredoc's text left out: it is data, and the lines after its end marker are commands."""
-    kept, ends = [], []
-    for line in command.split("\n"):
-        if ends:
-            if line.strip() == ends[0]:
-                ends.pop(0)
-            continue
-        kept.append(line)
-        ends = re.findall(r"<<-?\s*['\"]?([A-Za-z0-9_]+)['\"]?", line)
+    lines, kept, i = command.split("\n"), [], 0
+    while i < len(lines):
+        kept.append(lines[i])
+        ends, j = HEREDOC.findall(lines[i]), i + 1
+        for end in ends:
+            while j < len(lines) and lines[j].strip() != end:
+                j += 1
+            j += 1
+        # A << with no end marker after it was a shift or a typo, not a heredoc: keep what follows.
+        i = j if ends and j <= len(lines) else i + 1
     return "\n".join(kept)
 
 
@@ -153,7 +156,7 @@ def reads_and_writes(command: str) -> tuple[set[str], set[str]]:
     for m in re.finditer(r"(?<![0-9<])>>?\s*([^\s;&|<>]+)", body):
         if not m.group(1).startswith("&") and m.group(1) != "/dev/null":
             writes.add(_norm(m.group(1).strip("'\"")))
-    body = re.sub(r"<<-?\s*\S+", " ", body)
+    body = re.sub(r"<<<\s*\S+", " ", HEREDOC.sub(" ", body))
     for segment in SEGMENT.split(body):
         words = _words(re.sub(r"[0-9&]*>>?\s*\S+", " ", segment))
         if not words:

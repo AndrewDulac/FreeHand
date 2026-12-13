@@ -93,6 +93,13 @@ def test_commands_after_a_heredoc_end_marker_still_count():
     assert score.reads_and_writes("cat > a.py <<'EOF'\nx > y.txt\ncat z.py\nEOF\ncat b.py > c.py") == \
         ({"b.py"}, {"a.py", "c.py"})
     assert score.reads_and_writes("cat <<-END | sh\n\tcat q.py\n\tEND\nhead w.py") == ({"w.py"}, set())
+    assert score.reads_and_writes("cat > n <<'END-OF.FILE'\ncat q.py\nEND-OF.FILE\ncat w.py") == ({"w.py"}, {"n"})
+
+
+def test_here_strings_and_shifts_are_not_heredocs():
+    assert score.reads_and_writes("cat <<< word\ncat b.py") == ({"b.py"}, set())
+    assert score.reads_and_writes("echo $((1 << 2))\ncat b.py") == ({"b.py"}, set())
+    assert score.reads_and_writes("python3 -c 'print(1 << n)'\ncat b.py") == ({"b.py"}, set())
     f = score.forgetting([*run("cat c.py"), TRIM, *run("cat > a.py <<'EOF'\nx\nEOF\necho y > c.py"), *run("cat c.py")])
     assert f["rereads_after_trim"] == 0
 
