@@ -6,6 +6,13 @@
 api_base includes the API version (".../v1"); a tagged proxy path keeps its tag, e.g. http://<host>:<port>/t/<job>/v1.
 The host side only uploads the session dir (src/, prompt.md, config.json, task.md), starts src/run.sh in the container,
 polls .state/meta.json for Harbor's token/cost fields, and downloads the session dir into the trial's agent dir afterwards.
+
+A task can span several sessions: a line `<!-- freehand: next session -->` in the instruction splits it, and each part
+runs as a new session in the same container, after the one before has ended. Sessions after the first get their own
+session dir (<root>.2, <root>.3, ...), so only the container's files and the memory file carry over. With `--ak
+memory=notes` or `--ak memory=events`, every session shares one memory file at <root>.memory/ unless `memory_path` is
+given. `--ak first_session_max_turns=N` and `--ak first_session_max_cost_usd=X` cap the first session only, to stop it
+part-way without telling the model. Harbor's token and cost fields add up all the sessions.
 """
 
 from __future__ import annotations
@@ -35,6 +42,22 @@ PKG = Path(__file__).resolve().parents[1]
 RUNTIME = PKG / "runtime"
 PROMPT = PKG / "prompt.md"
 ENV_NOTE = "<environment>\ncwd: /app (the task's container; you are {user})\n</environment>\n\n"
+NEXT_SESSION = "<!-- freehand: next session -->"
+FIRST_SESSION_CAPS = {"first_session_max_turns": "max_turns", "first_session_max_cost_usd": "max_cost_usd"}
+COUNTERS = {"n_input_tokens": "input_tokens", "n_cache_tokens": "cached_tokens", "n_output_tokens": "output_tokens"}
+
+
+def split_sessions(instruction: str) -> list[str]:
+    """The instruction's parts, one per session: split on lines that hold only NEXT_SESSION. Empty parts are dropped."""
+    parts, cur = [], []
+    for line in instruction.splitlines():
+        if line.strip() == NEXT_SESSION:
+            parts.append("\n".join(cur))
+            cur = []
+        else:
+            cur.append(line)
+    parts.append("\n".join(cur))
+    return [x.strip() for x in parts if x.strip()] or [instruction.strip()]
 
 
 def _coerce(raw: str, like: Any) -> Any:
@@ -61,6 +84,9 @@ class FreehandAgent(BaseAgent):
                          load_trajectory=load_trajectory, environment_logs_dir=environment_logs_dir)
         self.overrides: dict[str, Any] = dict(kwargs)
         self.root = str(self.overrides.pop("session_root", "/freehand"))
+        self.first_caps = {cfg_key: self.overrides.pop(k) for k, cfg_key in FIRST_SESSION_CAPS.items()
+                           if k in self.overrides}
+        self._done: list[dict[str, Any]] = []        # meta.json of each session that has ended
         self._user = "root"
         self._context: AgentContext | None = None
         self._t0 = 0.0
@@ -144,14 +170,40 @@ class FreehandAgent(BaseAgent):
             log.info("freehand: installed %s (bootstrap exit %s)", (r.stdout or "").strip(), b.return_code)
         log.info("freehand %s: container %s", freehand.__version__, (r.stdout or "").strip())
 
+    def _memory_path(self, cfg: dict[str, Any]) -> str | None:
+        if cfg.get("memory") and not cfg.get("memory_path"):
+            cfg["memory_path"] = f"{self.root}.memory/" + ("events.db" if cfg["memory"] == "events" else "notes.md")
+        return cfg.get("memory_path") if cfg.get("memory") else None
+
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         self._context = context
         self._t0 = time.time()
         cfg = self._config()
+        memory = self._memory_path(cfg)
+        parts = split_sessions(instruction)
+        first = self.root
+        try:
+            for n, part in enumerate(parts, 1):
+                root = first if n == 1 else f"{first}.{n}"
+                session_cfg = {**cfg, **({k: _coerce(str(v), cfg[k]) for k, v in self.first_caps.items()}
+                                         if n == 1 else {})}
+                self.root = root
+                await self._run_session(environment, session_cfg, part, "harness" if n == 1 else f"harness-{n}")
+                if len(parts) > 1:
+                    log.info("freehand: session %d of %d ended", n, len(parts))
+        finally:
+            self.root = first
+            if memory:
+                try:
+                    await environment.download_dir(str(Path(memory).parent), self.logs_dir / "memory")
+                except Exception:  # noqa: BLE001
+                    log.warning("freehand: could not download the memory dir", exc_info=True)
+
+    async def _run_session(self, environment: BaseEnvironment, cfg: dict[str, Any], part: str, logs: str) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             (tmp / "config.json").write_text(json.dumps(cfg, indent=1) + "\n", encoding="utf-8")
-            (tmp / "task.md").write_text(ENV_NOTE.format(user=self._user) + instruction.strip() + "\n", encoding="utf-8")
+            (tmp / "task.md").write_text(ENV_NOTE.format(user=self._user) + part + "\n", encoding="utf-8")
             # `docker cp` keeps the host mode; a 0600 tempfile would be unreadable for a non-root agent user.
             for f in ("config.json", "task.md"):
                 (tmp / f).chmod(0o644)
@@ -179,7 +231,7 @@ class FreehandAgent(BaseAgent):
         q = shlex.quote(self.root)
         st = shlex.quote(f"{self.root}.stage")
         install = (
-            f"set -ex; cd {q}; mkdir -p src log .state; "
+            f"set -ex; mkdir -p {q}; cd {q}; mkdir -p src log .state; "
             f"cp -r {st}/src/. src/; cp {st}/prompt.md {st}/config.json {st}/task.md .; "
             f"rm -rf {st} 2>/dev/null || true; "
             "rm -rf src/__pycache__; chmod +x src/run.sh src/agent.py; chmod -R u+rwX ."
@@ -202,8 +254,8 @@ class FreehandAgent(BaseAgent):
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
                 pass
             try:
-                await self._refresh(environment)
-                await environment.download_dir(self.root, self.logs_dir / "harness")
+                self._done.append(await self._refresh(environment) or {})
+                await environment.download_dir(self.root, self.logs_dir / logs)
             except Exception:  # noqa: BLE001
                 log.warning("freehand: could not download the harness dir", exc_info=True)
 
@@ -216,17 +268,21 @@ class FreehandAgent(BaseAgent):
             except Exception:  # noqa: BLE001
                 log.debug("freehand: meta poll failed", exc_info=True)
 
-    async def _refresh(self, environment: BaseEnvironment) -> None:
+    async def _refresh(self, environment: BaseEnvironment) -> dict[str, Any] | None:
+        """Read this session's meta.json and give Harbor the totals of every session so far. Returns the meta."""
         r = await environment.exec(f"cat {self.root}/.state/meta.json 2>/dev/null")
         if r.return_code != 0 or not (r.stdout or "").strip():
-            return
+            return None
         meta = json.loads(r.stdout)
         ctx = self._context
         if ctx is None:
-            return
-        ctx.n_input_tokens = int(meta.get("input_tokens") or 0)
-        ctx.n_cache_tokens = int(meta.get("cached_tokens") or 0)
-        ctx.n_output_tokens = int(meta.get("output_tokens") or 0)
-        ctx.cost_usd = float(meta.get("cost_usd") or 0.0)
+            return meta
+        metas = [*self._done, meta]
+        for field, key in COUNTERS.items():
+            setattr(ctx, field, sum(int(m.get(key) or 0) for m in metas))
+        ctx.cost_usd = sum(float(m.get("cost_usd") or 0.0) for m in metas)
         ctx.metadata = {"harness": "freehand", "version": freehand.__version__, **{k: v for k, v in meta.items() if k not in ("t0",)},
                         "run_elapsed_s": round(time.time() - self._t0, 1), "logs": str(self.logs_dir / "harness")}
+        if self._done:
+            ctx.metadata["sessions"] = [{k: v for k, v in m.items() if k != "t0"} for m in metas]
+        return meta
