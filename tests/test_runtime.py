@@ -133,7 +133,20 @@ def test_prompt_names_the_real_transcript_path(tmp_path):
     assert "Tool: bash." in sent and "finish" not in sent
     assert "When the task is done, reply without calling a tool" in sent
     assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]
+    assert (f"The journal of every model call and command is {h / 'log' / 'journal.jsonl'}, and each command's full "
+            f"output is saved in {h / 'log' / 'outputs'}.") in sent
     assert "setsid" not in json.dumps(srv.requests[0]["tools"])     # not on macOS; nohup is everywhere
+
+
+def test_journal_sentence_can_be_turned_off(tmp_path):
+    srv = FakeResponses([[say("ok")]])
+    try:
+        h = make_session(tmp_path, srv.url, journal_prompt=False)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    sent = srv.requests[0]["instructions"]
+    assert sent == expected_prompt(h, journal=False) and "journal.jsonl" not in sent
 
 
 def test_gateway_model_names_get_the_builtin_price(tmp_path):

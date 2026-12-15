@@ -141,8 +141,12 @@ def run_runner(h: Path, timeout=120) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, timeout=timeout)
 
 
-def expected_prompt(h: Path, image_part: str = "an input_image part") -> str:
-    return PROMPT.read_text().replace("{transcript_path}", str(h / "transcript.json")).replace("{image_part}", image_part)
+def expected_prompt(h: Path, image_part: str = "an input_image part", journal: bool = True) -> str:
+    base = PROMPT.read_text().replace("{transcript_path}", str(h / "transcript.json")).replace("{image_part}", image_part)
+    if not journal:
+        return base
+    return base + (f"\nThe journal of every model call and command is {h / 'log' / 'journal.jsonl'}, and each "
+                   f"command's full output is saved in {h / 'log' / 'outputs'}.\n")
 
 
 def transcript(h: Path):

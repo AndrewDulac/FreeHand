@@ -48,7 +48,8 @@ USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
                  "next_question", "send_reasoning",
-                 "context_window", "max_output_tokens", "model_options", "service_tier", "memory")
+                 "context_window", "max_output_tokens", "model_options", "service_tier", "memory",
+                 "journal_prompt")
 RETRY_BUDGET_S = None
 PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
                      "max_output_tokens", "model_options", "service_tier")
@@ -861,7 +862,7 @@ def auto_title(d: Path) -> str | None:
         h = Path(td) / "title"
         h.mkdir()
         cfg.update({"workdir": td, "reasoning_effort": "low", "max_turns": 1, "status_line": False,
-                    "progress_updates": False})
+                    "progress_updates": False, "journal_prompt": False})
         (h / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
         (h / "prompt.md").write_text(TITLE_PROMPT, encoding="utf-8")
         agent = Agent(h)

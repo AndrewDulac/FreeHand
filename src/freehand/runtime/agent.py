@@ -76,6 +76,9 @@ image_mime = _providers.image_mime
 
 VERSION = "0.1.5"
 H = Path(os.environ.get("FREEHAND_SESSION", "/freehand"))
+# Added to the prompt unless journal_prompt is off: what was cut from the transcript can still be found here.
+JOURNAL_PROMPT = ("\nThe journal of every model call and command is {journal}, and each command's full output is saved "
+                  "in {outputs}.\n")
 RUNTIME_DIR = Path(__file__).resolve().parent
 RETRY_DELAY_S = 0.2
 CONNECTION_RETRY_DELAY_S = 5.0
@@ -231,6 +234,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "stream_idle_timeout_ms": 300000,
     "memory": None,
     "memory_path": None,
+    "journal_prompt": True,
     "_doc": {
         "model": "logical model name sent to the API (the proxy at api_base maps it to deployments)",
         "api_base": "OpenAI-compatible Responses API base URL including the version; POST {api_base}/responses",
@@ -273,6 +277,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "stream_idle_timeout_ms": "milliseconds without response data before reconnecting (default 300000)",
         "memory": "null | notes | events: memory across sessions (see runtime/memory.py); null = none",
         "memory_path": "the notes file or the SQLite event log that the sessions of a project share",
+        "journal_prompt": "add a sentence to the prompt naming log/journal.jsonl and log/outputs/, so you can look "
+                          "back at what you removed from your context",
         "accounts": "gateway prefix -> one account behind it, e.g. {\"gw-\": \"team-a\"}: gw-gpt-6-astra is "
                     "requested as gw/gpt-6-astra@team-a (LiteLLM deployment names); null = the gateway picks",
     },
@@ -999,6 +1005,8 @@ class Agent:
         # the API whose format transcript.json is in.
         self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
                        .replace("{image_part}", self.provider.image_part))
+        if self.cfg.get("journal_prompt", True):
+            self.prompt += JOURNAL_PROMPT.format(journal=self.log_dir / "journal.jsonl", outputs=self.out_dir)
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
         self.prompt += _memory.prompt(self.cfg.get("memory"), self.cfg.get("memory_path"))
