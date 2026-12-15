@@ -36,3 +36,16 @@ logs). The container's files carry over, and so does the memory file:
 Harbor's token and cost fields add up all the sessions; its metadata lists each one under `sessions`.
 
 A benchmark session has no context window recorded, so the status line shows the context size without `/ <window>`.
+
+## Scoring long single sessions
+
+`python -m freehand.integrations.score <jobs dir>` reads the trial folders a run leaves and prints one row per setting
+(`context_window`) and arm (`memory`): pass rate, cost, tokens, time, and signs of forgetting. It calls no model.
+
+`--ak context_window=N` does not shorten what the API accepts. It puts `/ N` in the status line and starts the
+harness's own summary of the conversation at N − 16,384 tokens (`compaction.reserve_tokens`), even with compaction
+off. The table counts those summaries apart from the model's own transcript edits.
+
+The journal records that the context was trimmed, not what went, so a repeated command or a re-read of a file counts
+as "after trim" when a trim falls between the two. Give `--steps` to count redone steps; the module's docstring has
+the format.
