@@ -1,7 +1,9 @@
 # Team API
 
 Format: Team Topologies' Team API
-[template](https://github.com/AndrewDulac/agent-setup/blob/main/docs/team-api-template.md) (CC BY-SA 4.0).
+[template](https://github.com/AndrewDulac/agent-setup/blob/main/docs/team-api-template.md), ©
+2018-2020 Team Topologies, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), so this page is
+CC BY-SA 4.0 too.
 It's a snapshot at one point in time. This page covers this fork, AndrewDulac/FreeHand, not Microsoft's upstream
 project.
 
