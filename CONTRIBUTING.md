@@ -50,7 +50,7 @@ Both suites must pass before merging code changes. In addition:
 
 AI-assisted pull requests are welcome. Please test the change yourself, describe in plain language what changed and
 how you verified it, and be ready to follow up on review questions. Run your agent from the repository root so it
-loads [AGENTS.md](AGENTS.md), and disclose AI assistance in the pull request template.
+loads [AGENTS.md](AGENTS.md), and disclose AI assistance in the pull request.
 
 ## Layout
 
