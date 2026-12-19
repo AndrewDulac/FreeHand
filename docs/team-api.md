@@ -1,0 +1,61 @@
+# Team API
+
+Format: Team Topologies' Team API
+[template](https://github.com/AndrewDulac/agent-setup/blob/main/docs/team-api-template.md) (CC BY-SA 4.0). It's a snapshot at one point in time. This page covers this fork, AndrewDulac/FreeHand, not Microsoft's
+upstream project.
+
+Date: 2026-12-19
+
+- **Team name and focus:** Freehand. We're for finding out whether a coding agent working on its own does better in
+  one long session when it can see its full record and runs on the model its owner chose. We try that in Andrew's copy
+  of FreeHand. Our one known user is Andrew, who wants a coding agent he can leave on long tasks. Today he uses
+  Claude Code for his work, and FreeHand when he's trying ideas, but how much he uses each is an
+  [open question](#open-questions). What he has told us:
+  - A profile should set the model a session starts on, and switching models later should still work.
+  - His question is whether a model that trims its own context forgets what it was doing in one long session, and
+    whether a full record and several shells do better.
+  - Tell the model where its record is, rather than building a new one. FreeHand already saves every command's full
+    output.
+  - On 18 Dec 2026 he paused development, to watch where upstream goes before building more.
+- **Team type:** stream-aligned.
+- **Part of a Platform? (y/n) Details:** n.
+- **Do we provide a service to other teams? (y/n) Details:** n. No other team depends on this fork.
+- **What kind of Service Level Expectations do other teams have of us?** None. Best effort, no on-call.
+- **Software owned and evolved by this team:** this fork. Its changes are the journal sentence (`journal_prompt`),
+  model profiles that set the starting model, named shells, and the event log, which is off by default (`memory:
+  events`). Everything else comes from upstream.
+- **Versioning approaches:** upstream's version numbers, unchanged. We merge upstream in, and we don't release the
+  fork.
+- **Wiki search terms:** FreeHand, Freehand lead.
+- **Chat tool channels:** none. Sessions talk through Claude Code's cross-session messages.
+- **Time of daily sync meeting:** none.
+
+### What we're currently working on
+
+- **Our services and systems:** nothing. Development is paused. We check upstream's releases and merged PRs twice a
+  week and report anything interesting to Andrew.
+- **Ways of working:** a change gets a clean-room review in Cambium before it's pushed. Andrew merges, or the chief of
+  staff merges work he approved.
+- **Wider cross-team or organisational improvements:** cutting rules that gate on Andrew or add ceremony
+  ([agent-setup#287](https://github.com/AndrewDulac/agent-setup/issues/287)).
+
+### Teams we currently interact with
+
+| Team name/focus | Interaction Mode | Purpose | Duration |
+| --------------- | ---------------- | ------- | -------- |
+| Agent setup (platform) | X-as-a-Service | Session rules, the roster, and the engineer and designer roles | ongoing |
+| Cambium (platform) | X-as-a-Service | Local review before a push | ongoing |
+| microsoft/FreeHand (upstream) | none | Most of the code. We watch it for work like ours | while paused |
+
+> Team Interaction Modes: (Collaboration, X-as-a-Service, Facilitating)
+
+### Teams we expect to interact with soon
+
+None.
+
+## Open questions
+
+- Is Andrew the only user, or is the fork meant for others too?
+- How often does Andrew use FreeHand today, and on what kind of task, compared with Claude Code?
+- Does the mission stay as it is while development is paused, or does it become "follow upstream and pick up what fits"?
+- What would make Andrew resume work: an upstream change, a result from the paused benchmark, or something else?
