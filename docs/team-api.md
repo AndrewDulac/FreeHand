@@ -1,8 +1,9 @@
 # Team API
 
 Format: Team Topologies' Team API
-[template](https://github.com/AndrewDulac/agent-setup/blob/main/docs/team-api-template.md) (CC BY-SA 4.0). It's a snapshot at one point in time. This page covers this fork, AndrewDulac/FreeHand, not Microsoft's
-upstream project.
+[template](https://github.com/AndrewDulac/agent-setup/blob/main/docs/team-api-template.md) (CC BY-SA 4.0).
+It's a snapshot at one point in time. This page covers this fork, AndrewDulac/FreeHand, not Microsoft's upstream
+project.
 
 Date: 2026-12-19
 
@@ -21,9 +22,14 @@ Date: 2026-12-19
 - **Part of a Platform? (y/n) Details:** n.
 - **Do we provide a service to other teams? (y/n) Details:** n. No other team depends on this fork.
 - **What kind of Service Level Expectations do other teams have of us?** None. Best effort, no on-call.
-- **Software owned and evolved by this team:** this fork. Its changes are the journal sentence (`journal_prompt`),
-  model profiles that set the starting model, named shells, and the event log, which is off by default (`memory:
-  events`). Everything else comes from upstream.
+- **Software owned and evolved by this team:** this fork. Its main changes from upstream:
+  - The journal sentence (`journal_prompt`), which tells the model where its record is.
+  - Model profiles that set the starting model, and switching models after the first message.
+  - Named shells.
+  - Two memory kinds, `notes` and `events`, both off by default.
+  - Harbor running one task as several sessions that share a memory file.
+
+  The full list is `git log upstream/main..main`.
 - **Versioning approaches:** upstream's version numbers, unchanged. We merge upstream in, and we don't release the
   fork.
 - **Wiki search terms:** FreeHand, Freehand lead.
