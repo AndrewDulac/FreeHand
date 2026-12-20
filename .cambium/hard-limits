@@ -9,8 +9,8 @@
 # A change that grants an agent a permission mode, tools or hooks goes to
 # Andrew instead, as the engineer and org-design-reviewer roles say.
 # Secrets aren't listed: they're never committed (AndrewDulac/homelab
-# docs/security-policy.md), and a secret-scanning check (homelab#71), not a
-# merge gate, is what stops them.
+# docs/security-policy.md). Review catches them today, and homelab's shared
+# secret-scanning workflow (homelab#71) takes over as each repo adds it.
 
 # This list, so no team can widen its own merge rights.
 .cambium/**
