@@ -1,0 +1,24 @@
+# Hard limits: files whose changes Andrew merges himself.
+# `cambium-github merge` refuses a pull request that changes, adds, deletes or
+# renames any file a glob here matches, whatever approval it has.
+# Globs follow GitHub's filter patterns: * stops at a slash, ** crosses it.
+#
+# Source: the account's hard limits (agent-setup's never-merge, ADR 0014).
+# They cover merging, pushing and asks about Andrew's own machine and accounts.
+
+# This list, so a team can't widen its own merge rights.
+.cambium/**
+
+# Claude's permissions, which Andrew changes himself.
+.claude/**
+.mcp.json
+
+# Workflows run in Andrew's GitHub account with its token, and the release
+# workflows publish packages and builds.
+.github/workflows/**
+
+# Secrets, which never belong in the repo (homelab docs/security-policy.md).
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
