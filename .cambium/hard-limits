@@ -14,8 +14,11 @@
 .mcp.json
 
 # Workflows run in Andrew's GitHub account with its token, and the release
-# workflows publish packages and builds.
+# workflows publish packages and builds. The scripts they run with a write
+# token, or that decide which checks run, are covered too.
 .github/workflows/**
+.github/scripts/**
+desktop/scripts/release-updates.js
 
 # Secrets, which never belong in the repo (homelab docs/security-policy.md).
 **/.env
