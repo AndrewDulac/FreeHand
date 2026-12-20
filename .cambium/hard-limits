@@ -12,3 +12,7 @@
 # Claude's permission files, which take effect on Andrew's machine.
 .claude/settings*.json
 .mcp.json
+# Agent, skill and command files, whose frontmatter can grant tools and hooks.
+.claude/agents/**
+.claude/skills/**
+.claude/commands/**
