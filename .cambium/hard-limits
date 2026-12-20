@@ -4,16 +4,19 @@
 # * stops at a slash, ** crosses it.
 # Source: AndrewDulac/agent-setup's rules and its ADR 0014 (agent-setup#296,
 # door 2). Everything else in this repo is the team's, its agent, skill and
-# command files included (Andrew, 19 Dec); reviewers flag any that grant a
-# permission mode or hooks. Secrets aren't listed: they're never committed
-# (AndrewDulac/homelab docs/security-policy.md), and push protection, not a
+# command files included. Andrew's answers, 19 Dec:
+# https://github.com/AndrewDulac/agent-setup/issues/295#issuecomment-7880743369
+# A change that grants an agent a permission mode, tools or hooks goes to
+# Andrew instead, as the engineer and org-design-reviewer roles say.
+# Secrets aren't listed: they're never committed (AndrewDulac/homelab
+# docs/security-policy.md), and a secret-scanning check (homelab#71), not a
 # merge gate, is what stops them.
 
 # This list, so no team can widen its own merge rights.
 .cambium/**
 
 # Claude's permission files, which take effect on Andrew's machine. A repo
-# whose settings run a script, such as a hook or a status line, lists that
-# script below too.
+# whose agent settings run a script, such as a hook, a status line or an
+# opencode plugin, lists that script below too.
 .claude/settings*.json
 .mcp.json
