@@ -1,18 +1,19 @@
-# Changes that touch Andrew's own machine, which he merges himself.
-# `cambium-github merge` refuses a pull request that changes, adds, deletes or
-# renames any file a glob here matches, whatever approval it has.
-# Globs follow GitHub's filter patterns: * stops at a slash, ** crosses it.
-# Source: agent-setup's rules and ADR 0014 (#296 door 2): everything else in
-# this repo is the team's. Secrets aren't listed, because they're never
-# committed at all (IT's security policy).
+# Files whose changes Andrew merges himself. `cambium-github merge` refuses a
+# pull request that changes, adds, deletes or renames any file a glob here
+# matches, whatever approval it has. Globs follow GitHub's filter patterns:
+# * stops at a slash, ** crosses it.
+# Source: AndrewDulac/agent-setup's rules and its ADR 0014 (agent-setup#296,
+# door 2). Everything else in this repo is the team's, its agent, skill and
+# command files included (Andrew, 19 Dec); reviewers flag any that grant a
+# permission mode or hooks. Secrets aren't listed: they're never committed
+# (AndrewDulac/homelab docs/security-policy.md), and push protection, not a
+# merge gate, is what stops them.
 
-# This list.
+# This list, so no team can widen its own merge rights.
 .cambium/**
 
-# Claude's permission files, which take effect on Andrew's machine.
+# Claude's permission files, which take effect on Andrew's machine. A repo
+# whose settings run a script, such as a hook or a status line, lists that
+# script below too.
 .claude/settings*.json
 .mcp.json
-# Agent, skill and command files, whose frontmatter can grant tools and hooks.
-.claude/agents/**
-.claude/skills/**
-.claude/commands/**
