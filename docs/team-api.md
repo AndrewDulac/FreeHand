@@ -21,19 +21,27 @@ Date: 2026-12-20
     output.
   - On 18 Dec 2026 he paused development, to watch where upstream goes before building more.
 - **Team type:** stream-aligned.
-- **Standing roles** (ours to change as the work does,
+- **Seats** (ours to change as the work does,
   [ADR 0014](https://github.com/AndrewDulac/agent-setup/blob/main/docs/decisions/0014-a-small-human-company.md)):
-  - **Lead:** the `Freehand lead` session. It shapes our bets, starts an engineer session for each piece of work,
-    merges after review, and runs the twice-weekly upstream check.
-  - **Engineer:** a session started for one issue, in its own worktree.
-  - **Code reviewer:** a fresh
-    [`engineer`](https://github.com/AndrewDulac/agent-setup/blob/main/agents/engineer.md) each round, clean-room.
-  - **Called in when needed:** a fresh
-    [`designer`](https://github.com/AndrewDulac/agent-setup/blob/main/agents/designer.md) for a change to what users
-    see or do, such as the terminal, browser or desktop interface; a fresh
-    [`org-design-reviewer`](https://github.com/AndrewDulac/agent-setup/blob/main/agents/org-design-reviewer.md) for a
-    PR that changes a role, a rule or a standard; and any other specialist, defined from its O\*NET occupation and its
-    field's standard.
+
+  | Role family | Specialty | Term |
+  | --- | --- | --- |
+  | [team-lead](https://github.com/AndrewDulac/agent-setup/tree/main/org/roles) | | standing |
+  | [engineer](https://github.com/AndrewDulac/agent-setup/tree/main/org/roles) | | per issue |
+  | [designer](https://github.com/AndrewDulac/agent-setup/tree/main/org/roles) | | called in |
+  | [specialist](https://github.com/AndrewDulac/agent-setup/tree/main/org/roles) | | called in |
+
+  The team lead is the `Freehand lead` session. It shapes our bets, starts an engineer session for each piece of
+  work, merges after review, and runs the twice-weekly upstream check. An engineer is a session started for one
+  issue, in its own worktree. A fresh
+  [`designer`](https://github.com/AndrewDulac/agent-setup/blob/main/agents/designer.md) is called in for a change to
+  what users see or do, such as the terminal, browser or desktop interface, and any other specialist is defined from
+  its O\*NET occupation and its field's standard.
+
+  Reviewing isn't a seat. Each round, a fresh
+  [`engineer`](https://github.com/AndrewDulac/agent-setup/blob/main/agents/engineer.md) reviews the change,
+  clean-room, and a PR that changes a role, a rule or a standard also gets a fresh
+  [`org-design-reviewer`](https://github.com/AndrewDulac/agent-setup/blob/main/agents/org-design-reviewer.md).
 - **Part of a Platform? (y/n) Details:** n.
 - **Do we provide a service to other teams? (y/n) Details:** n. No other team depends on this fork.
 - **What kind of Service Level Expectations do other teams have of us?** None. Best effort, no on-call.
